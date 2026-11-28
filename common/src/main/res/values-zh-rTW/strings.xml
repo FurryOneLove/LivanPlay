@@ -525,4 +525,5 @@
     <string name="setup_badge_adb">需要網路 ADB</string>
     <string name="setup_done_title">準備就緒</string>
     <string name="setup_done_description">現在連線你的 iPhone。之後可在設定中再次開啟本精靈。</string>
+    <string name="ihu_hotspot_hint">名稱和密碼必須與車機本身的熱點一致（設定 → 網路 → 熱點）。熱點需使用 5 GHz 頻段。</string>
 </resources>

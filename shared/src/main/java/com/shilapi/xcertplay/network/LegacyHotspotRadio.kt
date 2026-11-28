@@ -35,6 +35,29 @@ internal object LegacyHotspotRadio {
         }
     }
 
+    /**
+     * Polls [read] until the frequency has been stable for the [Settled] window, [timeoutMs] runs out
+     * or [cancelled] turns true. Returns null when nothing settled, so callers keep reporting 0.
+     * Clock and sleeping are injected so the wait is testable without a driver.
+     */
+    fun awaitSettled(
+        timeoutMs: Long,
+        pollMs: Long = 250,
+        nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
+        sleep: (Long) -> Unit = { Thread.sleep(it) },
+        cancelled: () -> Boolean = { false },
+        read: () -> Int?,
+    ): Int? {
+        val tracker = Settled()
+        val deadline = nowMs() + timeoutMs
+        while (!cancelled()) {
+            tracker.observe(read(), nowMs())?.let { return it }
+            if (nowMs() >= deadline) return null
+            sleep(pollMs)
+        }
+        return null
+    }
+
     class Settled {
         private var frequency: Int? = null
         private var since = 0L

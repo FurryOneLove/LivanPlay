@@ -30,4 +30,35 @@ class LegacyHotspotRadioTest {
         assertNull(tracker.observe(5745, 4500))
         assertEquals(5745, tracker.observe(5745, 6500))
     }
+    @Test fun awaitSettledReturnsStableFrequencyAndMapsToChannel() {
+        var now = 0L
+        val value = LegacyHotspotRadio.awaitSettled(
+            timeoutMs = 4_000, nowMs = { now }, sleep = { now += it },
+        ) { 5745 }
+        assertEquals(5745, value)
+        assertEquals(149, wifiFrequencyMhzToChannel(value!!))
+        assertEquals(
+            149,
+            observedManualHotspotChannel(0, null, null, null, radioFrequencyMHz = value),
+        )
+    }
+
+    @Test fun awaitSettledGivesUpOnFlappingOrMissingReads() {
+        var now = 0L
+        var flip = false
+        assertNull(
+            LegacyHotspotRadio.awaitSettled(timeoutMs = 4_000, nowMs = { now }, sleep = { now += it }) {
+                flip = !flip
+                if (flip) 5180 else 5745
+            },
+        )
+        now = 0L
+        assertNull(LegacyHotspotRadio.awaitSettled(timeoutMs = 4_000, nowMs = { now }, sleep = { now += it }) { null })
+        assertEquals(0, observedManualHotspotChannel(0, null, null, null, radioFrequencyMHz = null))
+    }
+
+    @Test fun publicSourcesWinOverRadioReading() {
+        assertEquals(36, observedManualHotspotChannel(36, null, null, null, radioFrequencyMHz = 5745))
+        assertEquals(6, observedManualHotspotChannel(0, 2437, null, null, radioFrequencyMHz = 5745))
+    }
 }

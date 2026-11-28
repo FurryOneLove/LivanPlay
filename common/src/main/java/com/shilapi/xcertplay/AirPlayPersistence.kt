@@ -506,9 +506,14 @@ object AirPlayPersistence {
             .apply()
     }
 
+    /**
+     * 30 fps upstream. ECARX head units default to 60: the setting screen and the host activity both
+     * write back whatever this returns, so an unset value has to resolve to 60 here or the 60 held by
+     * the activity is overwritten by the stored default. A choice the user saved is kept as is.
+     */
     fun loadFps(context: Context): Int = AirPlayDisplaySettings.sanitizeFps(
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getInt(KEY_FPS, 30),
+            .getInt(KEY_FPS, if (com.shilapi.xcertplay.platform.VehiclePlatform.isEcarxIhu) AirPlayDisplaySettings.DEFAULT_FPS else 30),
     )
 
     fun loadMediaBufferMillis(context: Context): Int = com.shilapi.xcertplay.media.MediaAudioBuffer.sanitize(

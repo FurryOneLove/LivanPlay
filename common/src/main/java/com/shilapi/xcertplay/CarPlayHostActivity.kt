@@ -512,6 +512,53 @@ class CarPlayHostActivity : ComponentActivity() {
         }
     }
 
+    // The factory camera is drawn below every Android window, so the host steps aside on its own.
+    // The CarPlay session, USB/iAP2 link and VPN live in the controller, not in the UI: onStop keeps them.
+    private val cameraPolicy = EcarxCameraPolicy()
+    private var hostResumedForCamera = false
+    private val cameraListener: (Boolean) -> Unit = { active ->
+        applyCameraAction(cameraPolicy.onCameraChanged(active, hostResumedForCamera), "camera active=$active")
+    }
+    private val returnFromCamera = Runnable {
+        val action = cameraPolicy.onReturnTimer(
+            cameraActive = EcarxCameraState.isActive(this),
+            sessionAlive = controller != null || CarPlayBackgroundSession.hasSession(),
+            hostResumed = hostResumedForCamera,
+        )
+        applyCameraAction(action, "return timer")
+    }
+
+    private fun applyCameraAction(action: EcarxCameraPolicy.Action, reason: String) {
+        if (action == EcarxCameraPolicy.Action.NONE) return
+        if (isFinishing || isDestroyed) return
+        Log.i("LivanPlay-Camera", "host action=$action ($reason)")
+        when (action) {
+            EcarxCameraPolicy.Action.MOVE_TO_BACK -> {
+                mainHandler.removeCallbacks(returnFromCamera)
+                appendLog("Factory camera opened: moving CarPlay to the background, session stays up")
+                moveTaskToBack(true)
+            }
+            EcarxCameraPolicy.Action.SCHEDULE_RETURN -> {
+                // ASSUMPTION: no reliable way to tell whether the user opened another app meanwhile;
+                // we return only when the camera took the screen while we were on top.
+                Log.w("LivanPlay-Camera", "camera closed, returning CarPlay in ${EcarxCameraPolicy.RETURN_DELAY_MILLIS} ms")
+                mainHandler.removeCallbacks(returnFromCamera)
+                mainHandler.postDelayed(returnFromCamera, EcarxCameraPolicy.RETURN_DELAY_MILLIS)
+            }
+            EcarxCameraPolicy.Action.CANCEL_RETURN -> mainHandler.removeCallbacks(returnFromCamera)
+            EcarxCameraPolicy.Action.RETURN_TO_FRONT -> {
+                appendLog("Factory camera closed: bringing CarPlay back")
+                runCatching {
+                    startActivity(
+                        Intent(this, CarPlayHostActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }.onFailure { Log.w("LivanPlay-Camera", "return failed: $it") }
+            }
+            EcarxCameraPolicy.Action.NONE -> Unit
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NavigationWidgetUpdater.attach(applicationContext)
@@ -524,6 +571,9 @@ class CarPlayHostActivity : ComponentActivity() {
             finish(); return
         }
         WheelKeyService.restoreIfNeeded(this)
+        if (com.shilapi.xcertplay.platform.VehiclePlatform.isEcarxIhu) {
+            EcarxCameraState.subscribe(this, cameraListener)
+        }
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         initializeSessionLog()
         lastConfiguration = Configuration(resources.configuration)
@@ -775,6 +825,12 @@ class CarPlayHostActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hostAppearanceResumed = true
+        hostResumedForCamera = true
+        if (com.shilapi.xcertplay.platform.VehiclePlatform.isEcarxIhu) {
+            EcarxCameraState.refresh()
+            // Launched (USB attach, auto-connect, user) while the factory camera is open: step aside again.
+            applyCameraAction(cameraPolicy.onHostResumed(EcarxCameraState.isActive(this)), "resumed")
+        }
         val savedNightMode = AirPlayPersistence.loadCarPlayNightMode(this)
         val savedThreshold = AirPlayPersistence.loadAmbientLightThreshold(this)
         val savedDelay = AirPlayPersistence.loadAmbientDelaySeconds(this)
@@ -915,6 +971,7 @@ class CarPlayHostActivity : ComponentActivity() {
 
     override fun onPause() {
         hostAppearanceResumed = false
+        hostResumedForCamera = false
         AppAppearanceRuntime.clearHost(this)
         nightModeController.pause()
         super.onPause()
@@ -950,6 +1007,9 @@ class CarPlayHostActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        EcarxCameraState.unsubscribe(cameraListener)
+        mainHandler.removeCallbacks(returnFromCamera)
+        cameraPolicy.reset()
         resetSidePanel()
         hostAppearanceResumed = false
         AppAppearanceRuntime.clearHost(this)
@@ -3244,8 +3304,11 @@ class CarPlayHostActivity : ComponentActivity() {
         val adapter = runCatching { getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter }.getOrNull()
             ?: return appendLog("Car Bluetooth audio: no Bluetooth adapter")
         fun probe(moment: String) {
-            for ((name, profile) in listOf("A2DP" to android.bluetooth.BluetoothProfile.A2DP,
-                    "HFP" to android.bluetooth.BluetoothProfile.HEADSET)) {
+            // The ECARX head is the receiving side: A2DP_SINK = 11 and HEADSET_CLIENT = 16 (hidden
+            // BluetoothProfile constants) instead of A2DP/HEADSET, which it does not run.
+            val ihu = com.shilapi.xcertplay.platform.VehiclePlatform.isEcarxIhu
+            for ((name, profile) in listOf("A2DP" to (if (ihu) 11 else android.bluetooth.BluetoothProfile.A2DP),
+                    "HFP" to (if (ihu) 16 else android.bluetooth.BluetoothProfile.HEADSET))) {
                 runCatching {
                     adapter.getProfileProxy(applicationContext, object : android.bluetooth.BluetoothProfile.ServiceListener {
                         override fun onServiceConnected(id: Int, proxy: android.bluetooth.BluetoothProfile) {

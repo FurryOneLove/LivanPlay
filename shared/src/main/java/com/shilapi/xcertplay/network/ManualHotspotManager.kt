@@ -10,6 +10,7 @@ import android.os.Looper
 import android.util.Log
 import com.shilapi.xcertplay.orchestration.ManualHotspotBand
 import com.shilapi.xcertplay.orchestration.ManualHotspotSecurity
+import com.shilapi.xcertplay.platform.VehiclePlatform
 import com.shilapi.xcertplay.transport.Iap2WirelessSecurity
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -106,16 +107,30 @@ class ManualHotspotManager(
                 ?: HotspotInterfaceBssid.read(selected.name))
         val connectionFrequency = frequencyFromConnectionInfo()
         val scanFrequency = frequencyFromScanResult(localInterface)
-        val channel = observedManualHotspotChannel(
+        val publicChannel = observedManualHotspotChannel(
             apChannel = apConfiguration?.channel ?: 0,
             connectionFrequencyMHz = connectionFrequency,
             scanFrequencyMHz = scanFrequency,
             apFrequencyMHz = apConfiguration?.frequencyMHz,
         )
+        // Only ECARX Android 9 hides everything above; ask the AP driver for its live frequency.
+        val radioFrequency = if (publicChannel == 0 && VehiclePlatform.isEcarxIhu) {
+            readRadioFrequency(selected.name)
+        } else {
+            null
+        }
+        val channel = if (publicChannel != 0) publicChannel else observedManualHotspotChannel(
+            apChannel = 0,
+            connectionFrequencyMHz = null,
+            scanFrequencyMHz = null,
+            apFrequencyMHz = null,
+            radioFrequencyMHz = radioFrequency,
+        )
         val frequencyMHz = when {
             apConfiguration?.frequencyMHz != null -> apConfiguration.frequencyMHz
             connectionFrequency != null -> connectionFrequency
             scanFrequency != null -> scanFrequency
+            radioFrequency != null -> radioFrequency
             else -> null
         }
         val security = apConfiguration?.security ?: expectedSecurity
@@ -220,6 +235,28 @@ class ManualHotspotManager(
             }
             ManualHotspotBand.AUTO -> Unit
         }
+    }
+
+    private fun readRadioFrequency(interfaceName: String): Int? {
+        val band = when (expectedBand) {
+            ManualHotspotBand.GHZ_2_4 -> "2.4 GHz"
+            ManualHotspotBand.GHZ_5 -> "5 GHz"
+            ManualHotspotBand.AUTO -> null
+        }
+        var lastError: String? = null
+        val settled = LegacyHotspotRadio.awaitSettled(
+            timeoutMs = RADIO_SETTLE_TIMEOUT_MS,
+            cancelled = { closed || isCancelled() },
+        ) {
+            val reading = LegacyHotspotRadio.read(interfaceName, band)
+            lastError = reading.error
+            reading.frequencyMHz
+        }
+        onDiagnostic(
+            if (settled != null) "Manual hotspot live radio iface=$interfaceName frequency=${settled}MHz channel=${wifiFrequencyMhzToChannel(settled)}"
+            else "Manual hotspot live radio iface=$interfaceName unreadable (${lastError ?: "did not settle"})",
+        )
+        return settled
     }
 
     private fun frequencyFromConnectionInfo(): Int? {
@@ -378,6 +415,8 @@ class ManualHotspotManager(
 
     private companion object {
         const val TAG = "xcertplay-usb"
+        /** [LegacyHotspotRadio.Settled] needs 2 s of a stable value, so leave room for the first reading. */
+        const val RADIO_SETTLE_TIMEOUT_MS = 4_000L
 
     }
 }

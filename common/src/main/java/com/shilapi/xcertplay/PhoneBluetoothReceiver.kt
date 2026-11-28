@@ -40,7 +40,7 @@ class PhoneBluetoothReceiver : BroadcastReceiver() {
             putExtra(EXTRA_AUTO_CONNECT, true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        runCatching { context.startActivity(launch) }
+        runCatching { EcarxCameraState.launchOrDefer(context, launch) }
             .onSuccess { PhoneWakeDiagnostics.record(context, "startActivity-returned") }
             .onFailure { error ->
                 PhoneWakeDiagnostics.record(context, "failed", error)

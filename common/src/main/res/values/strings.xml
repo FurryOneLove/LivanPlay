@@ -561,4 +561,5 @@
     <string name="setup_badge_adb">Needs ADB over network</string>
     <string name="setup_done_title">You’re ready</string>
     <string name="setup_done_description">Connect your iPhone now. You can open this guide again from Settings.</string>
+    <string name="ihu_hotspot_hint">The name and password must match the head unit’s own hotspot (Settings → Network → Hotspot). The hotspot must be on the 5 GHz band.</string>
 </resources>

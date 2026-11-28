@@ -502,4 +502,5 @@
     <string name="setup_badge_adb">Потрібен ADB через мережу</string>
     <string name="setup_done_title">Усе готово</string>
     <string name="setup_done_description">Під’єднайте iPhone зараз. Цей майстер можна знову відкрити в налаштуваннях.</string>
+    <string name="ihu_hotspot_hint">Назва й пароль мають збігатися з точкою доступу самого головного пристрою (Налаштування → Мережа → Точка доступу). Потрібен діапазон 5 ГГц.</string>
 </resources>

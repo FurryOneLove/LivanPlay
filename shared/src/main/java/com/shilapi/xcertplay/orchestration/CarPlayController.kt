@@ -91,6 +91,7 @@ import java.io.Closeable
 import java.io.IOException
 import java.net.InetAddress
 import java.net.Inet6Address
+import com.shilapi.xcertplay.platform.VehiclePlatform
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -2140,9 +2141,20 @@ class CarPlayController(
             return bonded.firstOrNull { it.address.equals(selected, ignoreCase = true) }
                 ?: throw IOException("The selected iPhone is no longer paired. Choose it again in LivanPlay.")
         }
-        val iPhones = bonded.filter { device ->
-            device.name?.contains("iPhone", ignoreCase = true) == true
+        val phones = bonded.map { device ->
+            BondedPhone(
+                device.address,
+                device.name,
+                // Cached SDP records only; fetchUuidsWithSdp would disturb the live link.
+                try {
+                    device.uuids.orEmpty().mapTo(mutableSetOf()) { it.toString() }
+                } catch (_: SecurityException) {
+                    emptySet()
+                },
+            )
         }
+        val iPhoneAddresses = wirelessIphoneCandidates(phones, VehiclePlatform.isEcarxIhu).mapTo(mutableSetOf()) { it.address }
+        val iPhones = bonded.filter { it.address in iPhoneAddresses }
         val directlyConnectedIPhones = iPhones.filter(::isBluetoothDeviceConnected)
         Log.i(
             IphoneCarPlayConfiguration.TAG,
@@ -2294,8 +2306,16 @@ class CarPlayController(
 
     private fun connectedBluetoothDevices(adapter: BluetoothAdapter): Set<BluetoothDevice> =
         buildSet {
-            addAll(connectedBluetoothDevices(adapter, BluetoothProfile.HEADSET, BluetoothHeadset::class.java))
-            addAll(connectedBluetoothDevices(adapter, BluetoothProfile.A2DP, BluetoothA2dp::class.java))
+            if (VehiclePlatform.isEcarxIhu) {
+                // The head unit is the receiving side (Goodocom stack): it has no HEADSET/A2DP source
+                // profiles. A2DP_SINK = 11 and HEADSET_CLIENT = 16 are hidden constants, and their
+                // proxies are not BluetoothHeadset/BluetoothA2dp, so skip the class check.
+                addAll(connectedBluetoothDevices(adapter, PROFILE_HEADSET_CLIENT, BluetoothProfile::class.java))
+                addAll(connectedBluetoothDevices(adapter, PROFILE_A2DP_SINK, BluetoothProfile::class.java))
+            } else {
+                addAll(connectedBluetoothDevices(adapter, BluetoothProfile.HEADSET, BluetoothHeadset::class.java))
+                addAll(connectedBluetoothDevices(adapter, BluetoothProfile.A2DP, BluetoothA2dp::class.java))
+            }
         }
 
     private fun <T : BluetoothProfile> connectedBluetoothDevices(
@@ -2620,7 +2640,8 @@ class CarPlayController(
         private const val TELEPHONY_HOOK_SWITCH = 1
         private const val TELEPHONY_DROP = 3
         private val diagnosticAttempts = AtomicInteger()
-        private const val IAP2_IPHONE_UUID = "00000000-deca-fade-deca-deafdecacafe"
+        private const val PROFILE_A2DP_SINK = 11
+        private const val PROFILE_HEADSET_CLIENT = 16
         private const val HOTSPOT_START_TIMEOUT_MILLIS = 60_000L
         private const val WIFI_P2P_START_TIMEOUT_MILLIS = 20_000L
         private const val PAIR_TIMEOUT_MILLIS = 5 * 60_000L

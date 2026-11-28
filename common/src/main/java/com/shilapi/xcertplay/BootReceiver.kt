@@ -21,7 +21,7 @@ class BootReceiver : BroadcastReceiver() {
             )
         }
         try {
-            context.startActivity(launch)
+            EcarxCameraState.launchOrDefer(context, launch)
             StartupDiagnosticSnapshot.launchResult(context)
         } catch (error: RuntimeException) {
             StartupDiagnosticSnapshot.launchResult(context, error)

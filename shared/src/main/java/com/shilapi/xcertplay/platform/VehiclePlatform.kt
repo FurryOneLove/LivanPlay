@@ -19,6 +19,9 @@ object VehiclePlatform {
      * Wi-Fi Direct must not be offered here. On IHU602G firmware (build 42) an iPhone joining the
      * group as an ordinary Wi-Fi client makes WifiP2pServiceImpl's GroupCreatedState write to a
      * null WifiP2pDevice, which kills system_server and restarts the whole head unit UI.
+     *
+     * Checked: wifi-service.vdex on 601G build 75 is byte-identical to the one on 602G build 42, so the
+     * same crash remains on 601G; there is no newer system build that fixes it.
      */
     val WIFI_DIRECT_CRASHES_SYSTEM: Boolean get() = isEcarxIhu
 }

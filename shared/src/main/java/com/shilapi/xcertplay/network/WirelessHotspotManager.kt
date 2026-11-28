@@ -106,10 +106,13 @@ internal fun observedManualHotspotChannel(
     connectionFrequencyMHz: Int?,
     scanFrequencyMHz: Int?,
     apFrequencyMHz: Int?,
+    radioFrequencyMHz: Int? = null,
 ): Int {
     if (apChannel > 0) return apChannel
     connectionFrequencyMHz?.let(::wifiFrequencyMhzToChannel)?.let { return it }
     scanFrequencyMHz?.let(::wifiFrequencyMhzToChannel)?.let { return it }
     apFrequencyMHz?.let(::wifiFrequencyMhzToChannel)?.let { return it }
+    // Live driver reading (ECARX Android 9: no readable AP config, client Wi-Fi off); settled values only.
+    radioFrequencyMHz?.let(::wifiFrequencyMhzToChannel)?.let { return it }
     return 0
 }

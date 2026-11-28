@@ -11,6 +11,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Looper
 import com.shilapi.xcertplay.orchestration.ManualHotspotValidation
+import com.shilapi.xcertplay.platform.VehiclePlatform
 import com.shilapi.xcertplay.transport.Iap2WirelessSecurity
 import java.io.IOException
 import java.net.InetAddress
@@ -38,6 +39,7 @@ class ExistingWifiManager(
     private var interfaceIndex = 0
     @Volatile private var interfaceName: String? = null
     private var callbackRegistered = false
+    private var wifiLock: WifiManager.WifiLock? = null
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onLost(network: Network) {
@@ -119,6 +121,7 @@ class ExistingWifiManager(
                         .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                         .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(), callback)
                     callbackRegistered = true
+                    acquireWifiLock()
                 }
                 // Close the gap between reading the link and registering the callback.
                 val current = connectivity.getLinkProperties(network)
@@ -180,7 +183,29 @@ class ExistingWifiManager(
                 connectivity.unregisterNetworkCallback(callback)
                 callbackRegistered = false
             }
+            releaseWifiLock()
         }
+    }
+
+    /** ECARX heads let the Wi-Fi chip doze mid-session; hold it at full performance while attached. */
+    @Suppress("DEPRECATION")
+    private fun acquireWifiLock() {
+        if (!VehiclePlatform.isEcarxIhu || wifiLock != null) return
+        wifiLock = try {
+            wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "livanplay:existing-wifi").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (error: RuntimeException) {
+            onDiagnostic("Existing Wi-Fi: could not take Wi-Fi lock (${error.javaClass.simpleName})")
+            null
+        }
+    }
+
+    private fun releaseWifiLock() {
+        val held = wifiLock ?: return
+        wifiLock = null
+        try { if (held.isHeld) held.release() } catch (_: RuntimeException) {}
     }
 
     // NetworkRequest.Builder.clearCapabilities needs API 30; before that, drop the defaults one by one.
