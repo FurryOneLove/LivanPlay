@@ -61,7 +61,7 @@ class Ipv6NcmBridge(
     }
 
     private fun runNcmToTun() {
-        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
+        if (com.shilapi.xcertplay.platform.VehiclePlatform.isEcarxIhu) runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
         val output = FileOutputStream(tun.fileDescriptor)
         try {
             while (running.get()) {

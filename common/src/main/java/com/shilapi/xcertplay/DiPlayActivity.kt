@@ -1317,16 +1317,19 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     private fun allSettingsSections(content: LinearLayout) {
         filteredSection(content, SettingsSection.CARPLAY_CONTROLS,
             getString(R.string.carplay_controls), R.drawable.ic_dp_controls) { card ->
-            val gestureFingers = listOf(2, 3, 4)
-            choice(card, getString(R.string.settings_gesture_fingers_label),
-                gestureFingers.map { getString(R.string.settings_gesture_fingers_option, it) },
-                gestureFingers.indexOf(AirPlayPersistence.loadSettingsGestureFingers(this)).coerceAtLeast(0),
-                reconnects = false) {
-                AirPlayPersistence.saveSettingsGestureFingers(this, gestureFingers[it])
+            // Release IHU builds have no three-finger host menu, so the finger count has nothing to open.
+            if (HostSettingsMenuPolicy.enabled(this)) {
+                val gestureFingers = listOf(2, 3, 4)
+                choice(card, getString(R.string.settings_gesture_fingers_label),
+                    gestureFingers.map { getString(R.string.settings_gesture_fingers_option, it) },
+                    gestureFingers.indexOf(AirPlayPersistence.loadSettingsGestureFingers(this)).coerceAtLeast(0),
+                    reconnects = false) {
+                    AirPlayPersistence.saveSettingsGestureFingers(this, gestureFingers[it])
+                }
+                card.addView(label(getString(R.string.settings_gesture_fingers_hint), 14, MUTED).apply {
+                    setPadding(0, dp(10), 0, 0)
+                })
             }
-            card.addView(label(getString(R.string.settings_gesture_fingers_hint), 14, MUTED).apply {
-                setPadding(0, dp(10), 0, 0)
-            })
             toggle(card, getString(R.string.right_hand_drive), getString(R.string.place_carplay_s_controls_closer_to_the_driver), AirPlayPersistence.loadRightHandDrive(this)) { AirPlayPersistence.saveRightHandDrive(this, it); markReconnectNeeded() }
         }
         filteredSection(content, SettingsSection.WHEEL_KEYS,
@@ -2248,10 +2251,12 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     private fun askHotspotCredentials(existingWifi: Boolean = false, done: (String, String) -> Unit) {
         val dialogContext = appDialogContext()
         val fields = column().apply { setPadding(dp(24), dp(12), dp(24), dp(12)) }
-        fields.addView(label(getString(if (existingWifi) R.string.existing_wifi_instructions else R.string.copy_these_from_the_car_s_hotspot_settings_use_5_ghz_if_av), 16, MUTED))
-        if (!existingWifi && com.shilapi.xcertplay.platform.VehiclePlatform.isEcarxIhu) {
-            fields.addView(label(getString(R.string.ihu_hotspot_hint), 16, MUTED).apply { setPadding(0, dp(8), 0, dp(8)) })
+        val instructions = when {
+            existingWifi -> R.string.existing_wifi_instructions
+            com.shilapi.xcertplay.platform.VehiclePlatform.isEcarxIhu -> R.string.ihu_hotspot_hint
+            else -> R.string.copy_these_from_the_car_s_hotspot_settings_use_5_ghz_if_av
         }
+        fields.addView(label(getString(instructions), 16, MUTED))
         val ssid = EditText(dialogContext).apply {
             hint = getString(if (existingWifi) R.string.existing_wifi_ssid else R.string.hotspot_name)
             setText(if (existingWifi) AirPlayPersistence.loadExistingWifiSsid(this@DiPlayActivity) else storedSsid())

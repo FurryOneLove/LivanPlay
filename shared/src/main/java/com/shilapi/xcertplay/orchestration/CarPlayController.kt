@@ -2178,6 +2178,13 @@ class CarPlayController(
         }
         if (iPhones.size == 1) return iPhones.single()
         if (iPhones.size > 1) {
+            if (VehiclePlatform.isEcarxIhu) {
+                // A name match alone is weak; a single device with the iAP2 service record is the iPhone.
+                val withUuid = phones.filter { phone ->
+                    phone.uuids.any { it.equals(IAP2_IPHONE_UUID, ignoreCase = true) }
+                }.mapTo(mutableSetOf()) { it.address }
+                iPhones.singleOrNull { it.address in withUuid }?.let { return it }
+            }
             throw IOException(
                 "Multiple bonded iPhones found and none is currently connected; " +
                     "connect one iPhone and retry",

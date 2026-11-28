@@ -2,17 +2,21 @@ package com.shilapi.xcertplay.network
 
 /** Read-only, ordinary-UID fallback for drivers with Wireless Extensions (not an AP setter). */
 internal object LegacyHotspotRadio {
-    data class Reading(val frequencyMHz: Int?, val error: String?)
+    /** [permanent] marks failures that cannot change by waiting (wrong interface, EPERM, no driver support). */
+    data class Reading(val frequencyMHz: Int?, val error: String?, val permanent: Boolean = false)
+
+    private val PERMANENT_ERRNOS = setOf(1, 13, 95) // EPERM, EACCES, EOPNOTSUPP
 
     fun read(interfaceName: String, band: String?): Reading {
         if (!interfaceName.matches(Regex("(?:ap|wlan|swlan|softap)[0-9]+")))
-            return Reading(null, "invalid AP interface")
+            return Reading(null, "invalid AP interface", permanent = true)
         val raw = try { LegacyHotspotNative.query(interfaceName) }
-        catch (_: LinkageError) { return Reading(null, "driver reader unavailable") }
+        catch (_: LinkageError) { return Reading(null, "driver reader unavailable", permanent = true) }
         if (raw.size != 3) return Reading(null, "invalid driver response")
-        if (raw[0] != 0) return Reading(null, "driver frequency query errno=${raw[0]}")
+        if (raw[0] != 0) return Reading(null, "driver frequency query errno=${raw[0]}", raw[0] in PERMANENT_ERRNOS)
         val frequency = decodeFrequency(raw[1], raw[2], band)
-        return Reading(frequency, if (frequency == null) "unrecognized driver frequency" else null)
+        return if (frequency == null) Reading(null, "unrecognized driver frequency", permanent = band == null)
+        else Reading(frequency, null)
     }
 
     // iw_freq uses mantissa * 10^exponent Hz; some drivers return a channel number instead.
@@ -37,23 +41,25 @@ internal object LegacyHotspotRadio {
 
     /**
      * Polls [read] until the frequency has been stable for the [Settled] window, [timeoutMs] runs out
-     * or [cancelled] turns true. Returns null when nothing settled, so callers keep reporting 0.
-     * Clock and sleeping are injected so the wait is testable without a driver.
+     * a permanent failure is read or [cancelled] turns true. Returns null when nothing settled, so callers keep reporting 0.
+     * Clock and pausing are injected so the wait is testable without a driver.
      */
     fun awaitSettled(
         timeoutMs: Long,
         pollMs: Long = 250,
         nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
-        sleep: (Long) -> Unit = { Thread.sleep(it) },
+        pause: (Long) -> Unit = { Thread.sleep(it) },
         cancelled: () -> Boolean = { false },
-        read: () -> Int?,
+        read: () -> Reading,
     ): Int? {
         val tracker = Settled()
         val deadline = nowMs() + timeoutMs
         while (!cancelled()) {
-            tracker.observe(read(), nowMs())?.let { return it }
+            val reading = read()
+            if (reading.permanent && reading.frequencyMHz == null) return null
+            tracker.observe(reading.frequencyMHz, nowMs())?.let { return it }
             if (nowMs() >= deadline) return null
-            sleep(pollMs)
+            pause(pollMs)
         }
         return null
     }

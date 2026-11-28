@@ -58,7 +58,7 @@ class ScreenStream(private val key: ByteArray, private val onDiagnostic: (String
     }
 
     private fun accept(bound: ServerSocket) {
-        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
+        if (com.shilapi.xcertplay.platform.VehiclePlatform.isEcarxIhu) runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
         try {
             val accepted = bound.accept()
             socket = accepted

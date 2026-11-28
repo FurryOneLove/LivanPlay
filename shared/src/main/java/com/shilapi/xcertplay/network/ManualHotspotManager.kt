@@ -247,10 +247,9 @@ class ManualHotspotManager(
         val settled = LegacyHotspotRadio.awaitSettled(
             timeoutMs = RADIO_SETTLE_TIMEOUT_MS,
             cancelled = { closed || isCancelled() },
+            pause = { ms -> synchronized(waitLock) { if (!closed && !isCancelled()) waitLock.wait(ms) } },
         ) {
-            val reading = LegacyHotspotRadio.read(interfaceName, band)
-            lastError = reading.error
-            reading.frequencyMHz
+            LegacyHotspotRadio.read(interfaceName, band).also { lastError = it.error }
         }
         onDiagnostic(
             if (settled != null) "Manual hotspot live radio iface=$interfaceName frequency=${settled}MHz channel=${wifiFrequencyMhzToChannel(settled)}"

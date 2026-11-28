@@ -830,7 +830,7 @@ private class VideoDecoder(
 
     private fun run() {
         // Decode must not lose the CPU to ordinary app threads.
-        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
+        if (com.shilapi.xcertplay.platform.VehiclePlatform.isEcarxIhu) runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
         try {
             while (running) {
                 val job = queue.poll(5)
@@ -1368,7 +1368,7 @@ private class AudioRenderer(
     }
 
     private fun run() {
-        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
+        if (com.shilapi.xcertplay.platform.VehiclePlatform.isEcarxIhu) runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
         try {
             runCatching { report("Audio: starting api=${Build.VERSION.SDK_INT} " +
                 "audioType=${format.audioType} codec=${format.codec} rate=${format.sampleRate} channels=${format.channels} " +

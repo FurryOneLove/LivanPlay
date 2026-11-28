@@ -33,8 +33,8 @@ class LegacyHotspotRadioTest {
     @Test fun awaitSettledReturnsStableFrequencyAndMapsToChannel() {
         var now = 0L
         val value = LegacyHotspotRadio.awaitSettled(
-            timeoutMs = 4_000, nowMs = { now }, sleep = { now += it },
-        ) { 5745 }
+            timeoutMs = 4_000, nowMs = { now }, pause = { now += it },
+        ) { LegacyHotspotRadio.Reading(5745, null) }
         assertEquals(5745, value)
         assertEquals(149, wifiFrequencyMhzToChannel(value!!))
         assertEquals(
@@ -47,18 +47,66 @@ class LegacyHotspotRadioTest {
         var now = 0L
         var flip = false
         assertNull(
-            LegacyHotspotRadio.awaitSettled(timeoutMs = 4_000, nowMs = { now }, sleep = { now += it }) {
+            LegacyHotspotRadio.awaitSettled(timeoutMs = 4_000, nowMs = { now }, pause = { now += it }) {
                 flip = !flip
-                if (flip) 5180 else 5745
+                LegacyHotspotRadio.Reading(if (flip) 5180 else 5745, null)
             },
         )
         now = 0L
-        assertNull(LegacyHotspotRadio.awaitSettled(timeoutMs = 4_000, nowMs = { now }, sleep = { now += it }) { null })
+        assertNull(LegacyHotspotRadio.awaitSettled(timeoutMs = 4_000, nowMs = { now }, pause = { now += it }) { LegacyHotspotRadio.Reading(null, "x") })
         assertEquals(0, observedManualHotspotChannel(0, null, null, null, radioFrequencyMHz = null))
     }
 
     @Test fun publicSourcesWinOverRadioReading() {
         assertEquals(36, observedManualHotspotChannel(36, null, null, null, radioFrequencyMHz = 5745))
         assertEquals(6, observedManualHotspotChannel(0, 2437, null, null, radioFrequencyMHz = 5745))
+    }
+
+    @Test fun permanentErrorStopsAfterOneReadWithoutPausing() {
+        var reads = 0
+        var pauses = 0
+        val value = LegacyHotspotRadio.awaitSettled(timeoutMs = 4_000, pause = { pauses++ }) {
+            reads++
+            LegacyHotspotRadio.Reading(null, "driver frequency query errno=1", permanent = true)
+        }
+        assertNull(value)
+        assertEquals(1, reads)
+        assertEquals(0, pauses)
+    }
+
+    @Test fun transientErrorKeepsPolling() {
+        var now = 0L
+        var reads = 0
+        LegacyHotspotRadio.awaitSettled(timeoutMs = 1_000, nowMs = { now }, pause = { now += it }) {
+            reads++
+            LegacyHotspotRadio.Reading(null, "invalid driver response")
+        }
+        assertTrue(reads > 1)
+    }
+
+    @Test fun invalidInterfaceIsPermanent() {
+        val reading = LegacyHotspotRadio.read("eth0", null)
+        assertTrue(reading.permanent)
+        assertNull(reading.frequencyMHz)
+    }
+
+    @Test fun cancellationInterruptsPauseWithoutWaitingTheFullInterval() {
+        val lock = Object()
+        var closed = false
+        var cancelled = false
+        val started = System.nanoTime()
+        val worker = Thread {
+            LegacyHotspotRadio.awaitSettled(
+                timeoutMs = 60_000, pollMs = 30_000, cancelled = { closed },
+                pause = { ms -> synchronized(lock) { if (!closed) lock.wait(ms) } },
+            ) { LegacyHotspotRadio.Reading(null, "x") }
+            cancelled = true
+        }
+        worker.start()
+        Thread.sleep(200)
+        synchronized(lock) { closed = true; lock.notifyAll() }
+        worker.join(5_000)
+        assertTrue(cancelled)
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 5_000)
     }
 }

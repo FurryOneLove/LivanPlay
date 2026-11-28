@@ -59,6 +59,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.shilapi.xcertplay.airplay.CarPlayMediaButton
+import com.shilapi.xcertplay.platform.VehiclePlatform
+import com.shilapi.xcertplay.privileged.Grant
+import com.shilapi.xcertplay.privileged.PrivilegedGrants
 import com.shilapi.xcertplay.airplay.AirPlayConfig
 import com.shilapi.xcertplay.airplay.AirPlayDisplaySettings
 import com.shilapi.xcertplay.airplay.AirPlayPhysicalSizeBasis
@@ -357,6 +360,7 @@ class CarPlayHostActivity : ComponentActivity() {
     private var locationPermissionAvailable = false
     private var microphoneAvailable = false
     private var microphonePermissionResolved = false
+    private var wirelessPrivilegedTried = false
     private var wirelessEnabled = false
     private var mfiTarget = MfiTarget.LOCAL
     private var mfiI2cPath = AirPlayPersistence.DEFAULT_MFI_I2C_PATH
@@ -615,9 +619,40 @@ class CarPlayHostActivity : ComponentActivity() {
             updateDebugOverlays()
         } else if (microphonePermissionResolved) {
             requestStartupPrerequisites()
+        } else if (VehiclePlatform.isEcarxIhu) {
+            // The head unit's helper grants it silently; the system dialog is the last resort.
+            grantThroughPrivilegedHelper(listOf(Grant.MICROPHONE)) {
+                microphoneAvailable =
+                    checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                if (microphoneAvailable) {
+                    microphonePermissionResolved = true
+                    appendLog("Microphone permission granted")
+                    requestStartupPrerequisites()
+                } else {
+                    microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
         } else {
             microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
         }
+    }
+
+    /**
+     * IHU only: grants [grants] over root or local ADB on a worker thread, never raising the Magisk or
+     * "Allow debugging?" dialogs (mayPrompt = false), then runs [then] on the UI thread.
+     */
+    private fun grantThroughPrivilegedHelper(grants: List<Grant>, then: () -> Unit) {
+        Thread({
+            val outcome = runCatching { PrivilegedGrants(applicationContext).ensure(grants, mayPrompt = false) }
+                .getOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                appendLog(
+                    "Privileged grants: via=${outcome?.via ?: "none"} missing=${outcome?.missing ?: grants}",
+                )
+                then()
+            }
+        }, "privileged-grants").start()
     }
 
     private fun loadPersistedSettings() {
@@ -739,7 +774,10 @@ class CarPlayHostActivity : ComponentActivity() {
         val needsAdb = getString(R.string.vpn_consent_needs_adb, VpnConsentViaAdb.command(packageName))
         setStatus(needsAdb)
         Thread({
-            val granted = VpnConsentViaAdb.grant(applicationContext)
+            // Silent path first (root, then an already trusted ADB key); the ADB approval dialog is the fallback.
+            val granted = runCatching {
+                PrivilegedGrants(applicationContext).ensure(listOf(Grant.VPN), mayPrompt = false).complete
+            }.getOrDefault(false) || VpnConsentViaAdb.grant(applicationContext)
             runOnUiThread {
                 awaitingVpnConsent = false
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -759,6 +797,11 @@ class CarPlayHostActivity : ComponentActivity() {
             wirelessPermissionsReady = true
             updateHotspotStatusBlock()
             maybeStartCarPlay()
+            return
+        }
+        if (VehiclePlatform.isEcarxIhu && !wirelessPrivilegedTried) {
+            wirelessPrivilegedTried = true
+            grantThroughPrivilegedHelper(listOf(Grant.LOCATION)) { requestWirelessPermissions() }
             return
         }
         wirelessPermissionsReady = false
@@ -875,7 +918,7 @@ class CarPlayHostActivity : ComponentActivity() {
             advancedAudioChannelMappingSupported &&
                 AirPlayPersistence.loadAdvancedAudioChannelMapping(this)
         if (!menuOpen) gestureFingerCount = AirPlayPersistence.loadSettingsGestureFingers(this)
-        settingsGestureHint?.text = getString(R.string.open_diplay_settings_hint, gestureFingerCount)
+        settingsGestureHint?.text = settingsHintText()
         var systemBarsChanged = false
         if (!menuOpen) {
             val savedHideTopBar = AirPlayPersistence.loadHideTopBar(this)
@@ -1113,8 +1156,9 @@ class CarPlayHostActivity : ComponentActivity() {
         }
         panel.addView(back, LinearLayout.LayoutParams(dp(300), dp(64)))
         val gestureHint = TextView(this).apply {
-            text = getString(R.string.open_diplay_settings_hint, gestureFingerCount)
+            text = settingsHintText()
             gravity = Gravity.CENTER
+            if (!settingsMenuEnabled) visibility = View.GONE
         }
         panel.addView(gestureHint)
         paintWaitingScreen = {
@@ -1188,8 +1232,10 @@ class CarPlayHostActivity : ComponentActivity() {
             insets
         }
         ViewCompat.requestApplyInsets(viewport)
-        settingsMenu = buildSettingsMenu().apply { visibility = View.GONE }
-        root.addView(settingsMenu, FrameLayout.LayoutParams(-1, -1))
+        if (settingsMenuEnabled) {
+            settingsMenu = buildSettingsMenu().apply { visibility = View.GONE }
+            root.addView(settingsMenu, FrameLayout.LayoutParams(-1, -1))
+        }
         safeAreaEditor = buildSafeAreaEditor().apply { visibility = View.GONE }
         root.addView(safeAreaEditor, FrameLayout.LayoutParams(-1, -1))
         videoView = video
@@ -4198,18 +4244,30 @@ class CarPlayHostActivity : ComponentActivity() {
         owner.awaitVideoReleased(sinkReleaseWaitMillis)
     }
 
+    /** Debug builds and non-IHU heads keep the three-finger settings menu; release IHU builds do not. */
+    private val settingsMenuEnabled: Boolean by lazy { HostSettingsMenuPolicy.enabled(this) }
+
+    private fun settingsHintText(): String =
+        if (settingsMenuEnabled) getString(R.string.open_diplay_settings_hint, gestureFingerCount) else ""
+
     private fun openSettingsMenu() {
         if (menuOpen) return
         controller?.sendTouch(emptyList())
         loadPersistedSettings()
         settingsBaseline = captureSettingsBaseline()
         // Rebuild controls from saved values so a cancelled edit cannot reappear on reopening.
-        settingsMenu?.let { previous ->
-            val parent = previous.parent as ViewGroup
-            val index = parent.indexOfChild(previous)
-            parent.removeView(previous)
+        val existingMenu = settingsMenu
+        if (existingMenu != null) {
+            val parent = existingMenu.parent as ViewGroup
+            val index = parent.indexOfChild(existingMenu)
+            parent.removeView(existingMenu)
             settingsMenu = buildSettingsMenu()
             parent.addView(settingsMenu, index, FrameLayout.LayoutParams(-1, -1))
+        } else {
+            // Release IHU builds do not build the menu up front; create it on first use.
+            val parent = videoView?.parent as? FrameLayout ?: return
+            settingsMenu = buildSettingsMenu()
+            parent.addView(settingsMenu, FrameLayout.LayoutParams(-1, -1))
         }
         menuOpen = true
         gestureOverlay?.visibility = View.GONE
@@ -4270,7 +4328,7 @@ class CarPlayHostActivity : ComponentActivity() {
         menuOpen = false
         settingsMenu?.visibility = View.GONE
         gestureOverlay?.visibility = View.VISIBLE
-        settingsGestureHint?.text = getString(R.string.open_diplay_settings_hint, gestureFingerCount)
+        settingsGestureHint?.text = settingsHintText()
         updateDebugOverlays()
         logLines.clear()
         appendLog(
@@ -4417,7 +4475,7 @@ class CarPlayHostActivity : ComponentActivity() {
                 gestureTracking = false
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                if (event.pointerCount == gestureFingerCount && !gestureSequenceActive) {
+                if (settingsMenuEnabled && event.pointerCount == gestureFingerCount && !gestureSequenceActive) {
                     gestureSequenceActive = true
                     gestureTracking = true
                     gestureStartX = pointerCentroid(event, horizontal = true)
