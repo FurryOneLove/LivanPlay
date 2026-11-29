@@ -160,6 +160,9 @@ class CarPlayHostActivity : ComponentActivity() {
     private var usbTransportReceiverRegistered = false
     private val detachCheck = Runnable { checkAfterCableRemoved() }
     private var startupRetryStopped = false
+
+    /** This host was opened by the watcher or the USB trampoline, not by the driver. */
+    private var autoStartLaunch = false
     private var detachRechecks = 0
     private var startupRetryButton: View? = null
     private var startupFailureGeneration = -1
@@ -590,7 +593,8 @@ class CarPlayHostActivity : ComponentActivity() {
         if (AutoConnectSettings.supported) {
             CarPlayWatchService.start(this)
             // A launch the watcher or the USB trampoline made carries the extra; any other fresh launch is the driver.
-            if (savedInstanceState == null && !intent.getBooleanExtra(AutoStart.EXTRA_AUTO_START, false)) {
+            autoStartLaunch = savedInstanceState == null && intent.getBooleanExtra(AutoStart.EXTRA_AUTO_START, false)
+            if (savedInstanceState == null && !autoStartLaunch) {
                 AutoStart.userStarted(this)
             }
         }
@@ -4359,6 +4363,13 @@ class CarPlayHostActivity : ComponentActivity() {
             setConnectionStage(if (startupFailure == WirelessStartupFailure.HOTSPOT_CONFIGURATION) reason
                 else "$reason\n${getString(R.string.wireless_startup_retries_exhausted)}")
             appendLog("wireless startup recovery stopped generation=$restartGeneration reason=$startupFailure retries=${startupRetryBudget.retries}")
+            // Nothing will start again by itself: give back the hotspot the app switched on, and the Wi-Fi.
+            releaseHotspotAfterStop()
+            if (autoStartLaunch) {
+                // The launch already counted against the budget when it was made; it must not hold the screen.
+                autoStartLaunch = false
+                moveTaskToBack(true)
+            }
             return
         }
         reconnectScheduled = true
@@ -4652,6 +4663,8 @@ class CarPlayHostActivity : ComponentActivity() {
 
     private fun exitApplication() {
         if (shuttingDown.get()) return
+        // The process dies below: the stop is recorded first, and the store commits synchronously.
+        AutoStart.manualStop(applicationContext, "exit application")
         restoreSettingsBaseline()
         finishAndRemoveTask()
         shutdown(terminateProcess = true, reason = "settings exit application")

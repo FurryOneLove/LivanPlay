@@ -13,10 +13,17 @@ data class AutoStartState(
     val blockedBluetooth: Boolean = false,
     val launches: List<Long> = emptyList(),
     val lastLaunchAt: Long = NEVER,
+    /** 0 none, 1 wired, 2 wireless: what the launch at [lastLaunchAt] was. */
+    val lastLaunchMode: Int = 0,
+    /** When the target iPhone was first read as not connected, in an unbroken run; [NEVER] while it is connected. */
+    val btDownSince: Long = NEVER,
+    /** The same for the iPhone missing from the USB device list. */
+    val usbDownSince: Long = NEVER,
+    val lastManualStopAt: Long = NEVER,
 ) {
     fun encode(): String = listOf(
         bootCount, if (blockedUsb) 1 else 0, if (blockedBluetooth) 1 else 0, lastLaunchAt,
-        launches.joinToString(","),
+        launches.joinToString(","), lastLaunchMode, btDownSince, usbDownSince, lastManualStopAt,
     ).joinToString(";")
 
     companion object {
@@ -33,6 +40,10 @@ data class AutoStartState(
                     blockedBluetooth = parts[2] == "1",
                     lastLaunchAt = parts[3].toLong(),
                     launches = parts.getOrNull(4).orEmpty().split(",").filter { it.isNotEmpty() }.map { it.toLong() },
+                    lastLaunchMode = parts.getOrNull(5)?.toInt() ?: 0,
+                    btDownSince = parts.getOrNull(6)?.toLong() ?: NEVER,
+                    usbDownSince = parts.getOrNull(7)?.toLong() ?: NEVER,
+                    lastManualStopAt = parts.getOrNull(8)?.toLong() ?: NEVER,
                 )
             }.getOrDefault(AutoStartState())
         }

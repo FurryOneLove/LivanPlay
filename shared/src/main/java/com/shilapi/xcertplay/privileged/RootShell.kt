@@ -29,6 +29,9 @@ object RootShell : PrivilegedShell {
     /** Serializes openers only; [isOpen] and [run] stay available while the Magisk window is up. */
     private val openLock = Any()
 
+    /** A `su` binary exists on this device, whether or not it will answer. */
+    fun suExists(): Boolean = SU_BINARIES.any { File(it).exists() }
+
     /** Opens the session (the Magisk window shows here) and checks uid 0. */
     fun open(timeoutMs: Long = OPEN_TIMEOUT_MS): Boolean = synchronized(openLock) {
         if (isOpen()) return true

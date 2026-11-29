@@ -11,7 +11,9 @@ class BootReceiver : BroadcastReceiver() {
         // The head unit always watches for the iPhone; the update also re-checks its setup, since it resets the installer.
         if (AutoConnectSettings.supported) {
             if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
-                CarPlayWatchService.start(context, runSetup = true)
+                CarPlayWatchService.start(context, runSetup = true,
+                    reason = if (intent.action == Intent.ACTION_BOOT_COMPLETED) CarPlayWatchService.REASON_BOOT
+                    else CarPlayWatchService.REASON_OTHER)
             }
             return
         }

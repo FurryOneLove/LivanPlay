@@ -211,6 +211,11 @@ object EcarxCameraState {
         if (isActive(pending.first)) return@Runnable
         pendingLaunch = null
         unsubscribe(launchWhenClosed)
+        // An automatic launch waited for the camera: the toggle or a manual stop may have changed meanwhile.
+        if (!AutoStart.deferredLaunchAllowed(pending.first, pending.second)) {
+            Log.i(TAG, "camera closed, deferred auto-start dropped (disabled or stopped by the driver)")
+            return@Runnable
+        }
         Log.i(TAG, "camera closed, starting deferred launch ${pending.second.component?.shortClassName}")
         runCatching { pending.first.startActivity(pending.second) }
             .onFailure { Log.w(TAG, "deferred launch failed: $it") }

@@ -83,7 +83,9 @@ class AutoConnectIhuTest {
         AutoStart.gate(app).onManualStop(usbPresent = true, btConnected = false)
         Robolectric.buildActivity(UsbAttachActivity::class.java, attach()).setup()
         assertTrue(startedHosts().isEmpty())
-        AutoStart.gate(app).onUsbDetached()
+        AutoStart.gate(app).onUsbReading(false)
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(11))
+        AutoStart.gate(app).onUsbReading(false)
         Robolectric.buildActivity(UsbAttachActivity::class.java, attach()).setup()
         assertEquals(1, startedHosts().size)
     }
@@ -132,6 +134,17 @@ class AutoConnectIhuTest {
         PhoneBluetoothReceiver().onReceive(app, Intent(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED))
         assertEquals(CarPlayWatchService::class.java.name, shadowOf(app).nextStartedService?.component?.className)
         assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun phoneBluetoothReceiverPassesTheEventReasonAndAddress() {
+        AutoConnectSettings.supportedOverride = true
+        val device = mock(android.bluetooth.BluetoothDevice::class.java)
+        `when`(device.address).thenReturn("AA:BB:CC:DD:EE:FF")
+        PhoneBluetoothReceiver().onReceive(app, Intent(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED)
+            .putExtra(android.bluetooth.BluetoothDevice.EXTRA_DEVICE, device))
+        val started = shadowOf(app).nextStartedService
+        assertEquals(CarPlayWatchService.REASON_BT_EVENT, started.getStringExtra(CarPlayWatchService.EXTRA_START_REASON))
+        assertEquals("AA:BB:CC:DD:EE:FF", started.getStringExtra(CarPlayWatchService.EXTRA_BT_ADDRESS))
     }
 
     @Test fun hostPresenceCountsAndNeverGoesNegative() {

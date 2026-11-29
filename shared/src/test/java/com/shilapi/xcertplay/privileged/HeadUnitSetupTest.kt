@@ -36,15 +36,19 @@ class HeadUnitSetupTest {
                 "ACTIVATE_VPN" in command -> granted += Grant.VPN
             }
         }
-        fun runner(root: FakeShell?, adb: FakeShell?, mayPromptSeen: MutableList<Boolean> = mutableListOf()) = HeadUnitSetup.Runner(
+        fun runner(
+            root: FakeShell?, adb: FakeShell?, mayPromptSeen: MutableList<Boolean> = mutableListOf(),
+            suPresent: Boolean = false, adbOpened: MutableList<Boolean> = mutableListOf(),
+        ) = HeadUnitSetup.Runner(
             "ru.who.livanplay",
             object : HeadUnitSetup.Probe {
                 override fun installer() = installer
                 override fun qdlinkSetting() = qdlink
             },
             { it in granted },
-            { prompt -> mayPromptSeen += prompt; root ?: adb },
-            { adb },
+            { prompt -> mayPromptSeen += prompt; root },
+            { prompt -> adbOpened += prompt; adb },
+            { suPresent },
             {},
         )
     }
@@ -89,15 +93,72 @@ class HeadUnitSetupTest {
         assertTrue(root.commands.drop(1).none { it.contains("su 2000") })
     }
 
-    @Test fun adbIsTheFallbackWhenRootInstallerDoesNotStick() {
+    @Test fun adbIsTheSilentFallbackWhenRootInstallerDoesNotStick() {
         lateinit var device: Device
         device = Device(effective = { !it.startsWith("su 2000") })
         val root = FakeShell(PrivilegedShell.Kind.ROOT, device::apply)
         val adb = FakeShell(PrivilegedShell.Kind.ADB, device::apply)
-        val report = device.runner(root, adb).run(true)
+        val opened = mutableListOf<Boolean>()
+        val report = device.runner(root, adb, suPresent = true, adbOpened = opened).run(false)
         assertEquals(State.DONE, report.states[Step.INSTALLER])
         assertEquals(listOf("pm set-installer $pkg com.android.shell"), adb.commands)
+        assertEquals(listOf(false), opened)
         assertTrue(adb.closed); assertEquals("adb", report.via)
+    }
+
+    @Test fun noSecondAdbConnectionWhilePromptingWhenRootDidNotStick() {
+        lateinit var device: Device
+        device = Device(effective = { !it.startsWith("su 2000") })
+        val root = FakeShell(PrivilegedShell.Kind.ROOT, device::apply)
+        val adb = FakeShell(PrivilegedShell.Kind.ADB, device::apply)
+        val opened = mutableListOf<Boolean>()
+        val report = device.runner(root, adb, suPresent = true, adbOpened = opened).run(true)
+        assertTrue(opened.isEmpty()); assertTrue(adb.commands.isEmpty())
+        assertEquals(State.FAILED, report.states[Step.INSTALLER])
+    }
+
+    @Test fun refusedRootOnADeviceWithSuDoesNotFallBackToAnAdbPrompt() {
+        val device = Device()
+        val adb = FakeShell(PrivilegedShell.Kind.ADB, device::apply)
+        val opened = mutableListOf<Boolean>()
+        val report = device.runner(null, adb, suPresent = true, adbOpened = opened).run(true)
+        assertTrue(opened.isEmpty()); assertTrue(adb.commands.isEmpty()); assertNull(report.via)
+        assertEquals(State.MISSING, report.states[Step.INSTALLER])
+    }
+
+    @Test fun noRootAtAllMayUseAdbWithAPrompt() {
+        val device = Device()
+        val adb = FakeShell(PrivilegedShell.Kind.ADB, device::apply)
+        val opened = mutableListOf<Boolean>()
+        val report = device.runner(null, adb, suPresent = false, adbOpened = opened).run(true)
+        assertEquals(listOf(true), opened); assertTrue(report.complete)
+    }
+
+    @Test fun silentRunWithSuStillUsesAnAlreadyAuthorisedAdb() {
+        val device = Device()
+        val adb = FakeShell(PrivilegedShell.Kind.ADB, device::apply)
+        val report = device.runner(null, adb, suPresent = true).run(false)
+        assertTrue(report.complete); assertEquals("adb", report.via)
+    }
+
+    @Test fun onlyOneRunIsInFlightAtATime() {
+        val flight = HeadUnitSetup.SingleFlight()
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val first = Thread { flight.runIfIdle { entered.countDown(); release.await(); "a" } }
+        first.start()
+        assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(flight.running)
+        assertNull(flight.runIfIdle { "b" })
+        release.countDown(); first.join()
+        assertFalse(flight.running)
+        assertEquals("c", flight.runIfIdle { "c" })
+    }
+
+    @Test fun theFlightIsFreedWhenTheRunThrows() {
+        val flight = HeadUnitSetup.SingleFlight()
+        runCatching { flight.runIfIdle { error("boom") } }
+        assertEquals(1, flight.runIfIdle { 1 })
     }
 
     @Test fun successWithoutEffectIsFailed() {

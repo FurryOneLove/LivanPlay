@@ -28,9 +28,35 @@ object HeadUnitSetup {
 
     /** Runs the missing steps in order, verifying each. Blocking: call off the main thread. */
     fun run(context: Context, mayPrompt: Boolean): Report {
-        val report = runner(context).run(mayPrompt)
+        val runner = runner(context)
+        // The watch service and the settings screen must never run the setup at the same time (two prompts).
+        val report = flight.runIfIdle { runner.run(mayPrompt) }
+        if (report == null) {
+            Log.i(TAG, "setup: another run is in progress")
+            return runner.check()
+        }
         HeadUnitSetupStore.save(context, report)
         return report
+    }
+
+    /** True while a [run] is in progress anywhere in this process. */
+    val busy: Boolean get() = flight.running
+
+    internal val flight = SingleFlight()
+
+    /** Runs one block at a time; a caller that finds it running gets null at once instead of waiting. */
+    internal class SingleFlight {
+        private val active = java.util.concurrent.atomic.AtomicBoolean(false)
+        val running: Boolean get() = active.get()
+
+        fun <T> runIfIdle(block: () -> T): T? {
+            if (!active.compareAndSet(false, true)) return null
+            try {
+                return block()
+            } finally {
+                active.set(false)
+            }
+        }
     }
 
     /** Exact adb commands for the steps still missing. */
@@ -70,8 +96,9 @@ object HeadUnitSetup {
                 }
             },
             PrivilegedGrants.androidCheck(app),
-            access::acquire,
+            access::acquireRoot,
             access::acquireAdb,
+            RootShell::suExists,
         ) { Log.i(TAG, it) }
     }
 
@@ -86,8 +113,9 @@ object HeadUnitSetup {
         private val pkg: String,
         private val probe: Probe,
         private val isGranted: (Grant) -> Boolean,
-        private val openShell: (mayPrompt: Boolean) -> PrivilegedShell?,
+        private val openRoot: (mayPrompt: Boolean) -> PrivilegedShell?,
         private val openAdb: (mayPrompt: Boolean) -> PrivilegedShell?,
+        private val suExists: () -> Boolean,
         private val log: (String) -> Unit,
     ) {
         private fun via(kind: PrivilegedShell.Kind) = if (kind == PrivilegedShell.Kind.ROOT) "root" else "adb"
@@ -117,7 +145,9 @@ object HeadUnitSetup {
                 log("setup: already complete")
                 return before
             }
-            val shell = openShell(mayPrompt)
+            val root = openRoot(mayPrompt)
+            // A device with su where root was refused gets no adb prompt in the same run: one question at a time.
+            val shell = root ?: if (mayPrompt && suExists()) null else openAdb(mayPrompt)
             if (shell == null) {
                 log("setup: no privileged shell (mayPrompt=$mayPrompt); missing ${before.states.filterValues { it == State.MISSING }.keys}")
                 return before
@@ -127,8 +157,12 @@ object HeadUnitSetup {
             try {
                 if (states.getValue(Step.INSTALLER) != State.DONE) {
                     var done = runInstaller(shell, shell.kind == PrivilegedShell.Kind.ROOT)
-                    if (!done && shell.kind == PrivilegedShell.Kind.ROOT) {
-                        val adb = openAdb(mayPrompt)
+                    if (!done && shell.kind == PrivilegedShell.Kind.ROOT && mayPrompt) {
+                        // No second connection (and prompt) while the driver is being asked.
+                        log("INSTALLER: root did not stick; no adb fallback while prompting")
+                    } else if (!done && shell.kind == PrivilegedShell.Kind.ROOT) {
+                        // Silent run: an adb connection that is already authorised may still work.
+                        val adb = openAdb(false)
                         if (adb != null) {
                             try {
                                 done = runInstaller(adb, false)

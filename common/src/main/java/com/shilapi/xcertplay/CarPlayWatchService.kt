@@ -21,6 +21,8 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.content.IntentCompat
 import com.shilapi.xcertplay.connect.AutoStartGate
+import com.shilapi.xcertplay.connect.AutoStartTargets
+import com.shilapi.xcertplay.connect.DeferredSetup
 import com.shilapi.xcertplay.connect.IphoneWaitPolicy
 import com.shilapi.xcertplay.host.R
 import com.shilapi.xcertplay.privileged.HeadUnitSetup
@@ -40,7 +42,9 @@ class CarPlayWatchService : Service() {
     private var lastBluetooth: IphoneWaitPolicy.Poll? = null
     private var shownText = -1
     private var receiversRegistered = false
-    private var checked = false
+    private var baselined = false
+    private var bootChecked = false
+    private val deferredSetup = DeferredSetup()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -59,9 +63,21 @@ class CarPlayWatchService : Service() {
         promote(R.string.watch_notification_text)
         worker.post {
             if (!receiversRegistered) registerWatchers()
-            if (intent?.getBooleanExtra(EXTRA_RUN_SETUP, false) == true) runSetup()
-            // Once per service instance: later starts (another ACL event reviving the process) must not relaunch.
-            if (!checked) { checked = true; startCheck() }
+            if (intent?.getBooleanExtra(EXTRA_RUN_SETUP, false) == true && deferredSetup.onRequest(CarPlayHostPresence.busy())) runSetup()
+            // Only the boot start treats an iPhone that is already connected as a trigger. Every other start
+            // (update, app open, sticky restart, a Bluetooth wake-up) just records what is there now.
+            val boot = intent?.getStringExtra(EXTRA_START_REASON) == REASON_BOOT
+            val btEvent = intent?.takeIf { it.getStringExtra(EXTRA_START_REASON) == REASON_BT_EVENT }
+                ?.getStringExtra(EXTRA_BT_ADDRESS)
+            if (!baselined) {
+                baselined = true
+                startCheck(trigger = boot && !bootChecked, btEventAddress = btEvent)
+                if (boot) bootChecked = true
+            } else if (btEvent != null && lastBluetooth != IphoneWaitPolicy.Poll.CONNECTED) {
+                // A running service saw the same ACL event through its own receiver; this only covers a missed one.
+                startCheck(trigger = false, btEventAddress = btEvent)
+            }
+            else if (boot && !bootChecked) { bootChecked = true; startCheck(trigger = true) }
             worker.removeCallbacks(poll)
             worker.postDelayed(poll, POLL_MILLIS)
         }
@@ -72,7 +88,8 @@ class CarPlayWatchService : Service() {
         // The Recents swipe is the driver's emergency stop: CarPlay stops and does not relaunch by itself.
         val context = applicationContext
         worker.post {
-            AutoStart.manualStop(context, "watch service task removed")
+            // Only a swipe that closed a CarPlay session or host is the emergency stop.
+            AutoStart.manualStop(context, "watch service task removed", onlyIfActive = true)
             refreshNotification()
         }
         CarPlayBackgroundSession.stop()
@@ -93,6 +110,7 @@ class CarPlayWatchService : Service() {
     private fun gate() = AutoStart.gate(this)
 
     private fun runSetup() {
+        if (CarPlayHostPresence.busy()) return
         runCatching {
             val report = HeadUnitSetup.run(applicationContext, mayPrompt = false)
             Log.i(TAG, "head-unit setup: ${report.states} via ${report.via}")
@@ -103,35 +121,44 @@ class CarPlayWatchService : Service() {
 
     private val poll = object : Runnable {
         override fun run() {
-            // One reflective call every 30 s, skipped while CarPlay is open.
-            if (!CarPlayHostPresence.busy()) applyBluetooth(AutoStart.bluetoothState(this@CarPlayWatchService), "poll")
+            // One reflective call every 30 s. While CarPlay is open the state is still tracked (no launch), so the
+            // end of a session does not look like a new connection.
+            applyBluetooth(AutoStart.bluetoothState(this@CarPlayWatchService), "poll")
+            gate().onUsbReading(AutoStart.usbIphone(this@CarPlayWatchService) != null)
+            if (deferredSetup.onPoll(CarPlayHostPresence.busy())) runSetup()
             refreshNotification()
             worker.postDelayed(this, POLL_MILLIS)
         }
     }
 
-    private fun startCheck() {
+    /** [trigger]: an iPhone already connected may start CarPlay (the boot start). Otherwise only the state is recorded. */
+    private fun startCheck(trigger: Boolean, btEventAddress: String? = null) {
         val gate = gate()
         val poll = AutoStart.bluetoothState(this)
         val usbPresent = AutoStart.usbIphone(this) != null
         when (poll) {
-            IphoneWaitPolicy.Poll.CONNECTED -> lastBluetooth = IphoneWaitPolicy.Poll.CONNECTED
-            IphoneWaitPolicy.Poll.NOT_CONNECTED -> {
-                lastBluetooth = IphoneWaitPolicy.Poll.NOT_CONNECTED
-                gate.onBtDisconnected()
-            }
+            IphoneWaitPolicy.Poll.CONNECTED -> { lastBluetooth = poll; gate.onBtState(true) }
+            IphoneWaitPolicy.Poll.NOT_CONNECTED -> { lastBluetooth = poll; gate.onBtState(false) }
             else -> Unit
         }
-        if (!usbPresent) gate.onUsbDetached()
-        val enabled = AutoConnectSettings.enabled(this)
-        val busy = CarPlayHostPresence.busy()
-        val decision = when {
-            usbPresent -> gate.onUsbIphone(enabled, busy)
-            poll == IphoneWaitPolicy.Poll.CONNECTED ->
-                gate.onBtEdge(enabled, busy, usbPresent = false, wirelessPossible = AutoStart.wirelessPossible(this))
-            else -> null
+        gate.onUsbReading(usbPresent)
+        val btEdge = !trigger && AutoStartTargets.isTargetEvent(btEventAddress, AutoStart.bluetoothTargets(this))
+        if (btEdge) { lastBluetooth = IphoneWaitPolicy.Poll.CONNECTED; gate.onBtState(true) }
+        if (btEdge) {
+            // The wake-up broadcast is the connection itself: judged by the gate like any Bluetooth edge.
+            handle(gate.onBtEdge(AutoConnectSettings.enabled(this), CarPlayHostPresence.busy(), usbPresent,
+                AutoStart.wirelessPossible(this)), "bluetooth event")
+        } else if (trigger) {
+            val enabled = AutoConnectSettings.enabled(this)
+            val busy = CarPlayHostPresence.busy()
+            val decision = when {
+                usbPresent -> gate.onUsbIphone(enabled, busy)
+                poll == IphoneWaitPolicy.Poll.CONNECTED ->
+                    gate.onBtEdge(enabled, busy, usbPresent = false, wirelessPossible = AutoStart.wirelessPossible(this))
+                else -> null
+            }
+            decision?.let { handle(it, "start") }
         }
-        decision?.let { handle(it, "start") }
         refreshNotification()
     }
 
@@ -140,6 +167,7 @@ class CarPlayWatchService : Service() {
             IphoneWaitPolicy.Poll.CONNECTED -> {
                 val edge = lastBluetooth != IphoneWaitPolicy.Poll.CONNECTED
                 lastBluetooth = IphoneWaitPolicy.Poll.CONNECTED
+                gate().onBtState(true)
                 if (edge && !CarPlayHostPresence.busy()) {
                     val usbPresent = AutoStart.usbIphone(this) != null
                     val decision = gate().onBtEdge(
@@ -149,7 +177,7 @@ class CarPlayWatchService : Service() {
             }
             IphoneWaitPolicy.Poll.NOT_CONNECTED -> {
                 lastBluetooth = IphoneWaitPolicy.Poll.NOT_CONNECTED
-                gate().onBtDisconnected()
+                gate().onBtState(false)
             }
             IphoneWaitPolicy.Poll.UNAVAILABLE -> Unit
         }
@@ -215,12 +243,22 @@ class CarPlayWatchService : Service() {
         }
     }
 
+    private val usbRecheck = Runnable {
+        gate().onUsbReading(AutoStart.usbIphone(this) != null)
+        refreshNotification()
+    }
+
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val device = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
             if (device?.vendorId != IphoneUsbMatcher.APPLE_VENDOR_ID) return
-            if (intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED && AutoStart.usbIphone(context) == null) {
-                gate().onUsbDetached()
+            worker.removeCallbacks(usbRecheck)
+            if (intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
+                // A wired start re-enumerates the iPhone: judge the absence only after it lasted.
+                gate().onUsbReading(AutoStart.usbIphone(context) != null)
+                worker.postDelayed(usbRecheck, AutoStartGate.USB_ABSENT_MILLIS + 100)
+            } else {
+                gate().onUsbReading(true)
             }
             refreshNotification()
         }
@@ -269,6 +307,15 @@ class CarPlayWatchService : Service() {
     companion object {
         private const val TAG = "LivanPlay-Watch"
         const val EXTRA_RUN_SETUP = "com.shilapi.xcertplay.RUN_HEAD_UNIT_SETUP"
+        const val EXTRA_START_REASON = "com.shilapi.xcertplay.WATCH_START_REASON"
+
+        /** Only this start may treat an iPhone that is already connected as a trigger. */
+        const val REASON_BOOT = "boot"
+        const val REASON_OTHER = "other"
+
+        /** Started by a real ACL connect of a device; carries [EXTRA_BT_ADDRESS]. */
+        const val REASON_BT_EVENT = "bt_event"
+        const val EXTRA_BT_ADDRESS = "com.shilapi.xcertplay.WATCH_BT_ADDRESS"
         private const val CHANNEL = "livanplay_watch"
         private const val NOTIFICATION_ID = 2
         const val POLL_MILLIS = 30_000L
@@ -279,10 +326,11 @@ class CarPlayWatchService : Service() {
             private set
 
         /** Starts the watcher on a head unit; does nothing elsewhere. [runSetup] also re-checks the head-unit setup. */
-        fun start(context: Context, runSetup: Boolean = false) {
+        fun start(context: Context, runSetup: Boolean = false, reason: String = REASON_OTHER, btAddress: String? = null) {
             if (!AutoConnectSettings.supported) return
             val intent = Intent(context.applicationContext, CarPlayWatchService::class.java)
-                .putExtra(EXTRA_RUN_SETUP, runSetup)
+                .putExtra(EXTRA_RUN_SETUP, runSetup).putExtra(EXTRA_START_REASON, reason)
+                .apply { if (btAddress != null) putExtra(EXTRA_BT_ADDRESS, btAddress) }
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.applicationContext.startForegroundService(intent)
                 else context.applicationContext.startService(intent)

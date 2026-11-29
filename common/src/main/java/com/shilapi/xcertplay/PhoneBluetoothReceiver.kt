@@ -15,7 +15,17 @@ class PhoneBluetoothReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         // On the head unit the watch service owns Bluetooth triggers; this broadcast only revives its process.
         if (AutoConnectSettings.supported) {
-            CarPlayWatchService.start(context)
+            // A real ACL connect of a device: the watcher judges it as a Bluetooth edge if it is the target.
+            val device = if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+            }
+            val address = runCatching { device?.address }.getOrNull()
+            if (intent.action == BluetoothDevice.ACTION_ACL_CONNECTED && address != null) {
+                CarPlayWatchService.start(context, reason = CarPlayWatchService.REASON_BT_EVENT, btAddress = address)
+            } else CarPlayWatchService.start(context)
             return
         }
         if (intent.action != BluetoothDevice.ACTION_ACL_CONNECTED ||

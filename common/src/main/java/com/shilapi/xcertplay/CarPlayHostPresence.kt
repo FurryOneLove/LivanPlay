@@ -8,7 +8,15 @@ internal object CarPlayHostPresence {
 
     fun created() { count.incrementAndGet() }
 
-    fun destroyed() { count.updateAndGet { if (it > 0) it - 1 else 0 } }
+    @Volatile private var lastEndedAt = Long.MIN_VALUE
+
+    fun destroyed() {
+        if (count.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) lastEndedAt = android.os.SystemClock.elapsedRealtime()
+    }
+
+    /** [busy], or a host closed within [windowMillis]: a Recents swipe may reach the services after the screen is gone. */
+    fun busyOrJustEnded(windowMillis: Long = 5_000L): Boolean =
+        busy() || (lastEndedAt != Long.MIN_VALUE && android.os.SystemClock.elapsedRealtime() - lastEndedAt in 0..windowMillis)
 
     val alive: Boolean get() = count.get() > 0
 

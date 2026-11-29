@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import com.shilapi.xcertplay.connect.AutoStartGate
+import com.shilapi.xcertplay.connect.AutoStartTargets
 import com.shilapi.xcertplay.connect.BluetoothLinkProbe
 import com.shilapi.xcertplay.connect.IphoneWaitPolicy
 import com.shilapi.xcertplay.connect.PrefsAutoStartStore
@@ -24,10 +25,23 @@ internal object AutoStart {
     /** Set on a host launch that the watcher or the USB trampoline made; the driver's own launches lack it. */
     const val EXTRA_AUTO_START = "com.shilapi.xcertplay.AUTO_START"
 
+    private var sharedGate: AutoStartGate? = null
+    private var sharedFor: Context? = null
+
+    /** One gate per process: its lock only means something when every caller shares it. All state is in the store. */
+    @Synchronized
     fun gate(context: Context): AutoStartGate {
         val app = context.applicationContext
+        sharedGate?.let { if (sharedFor === app) return it }
         return AutoStartGate(PrefsAutoStartStore(app), SystemClock::elapsedRealtime) { bootCount(app) }
+            .also { sharedGate = it; sharedFor = app }
     }
+
+    private fun lastPhonePrefs(context: Context) =
+        context.applicationContext.getSharedPreferences("diplay_auto_start_phone", Context.MODE_PRIVATE)
+
+    /** The iPhone that last had an active CarPlay session. Survives reboots, unlike the gate state. */
+    fun lastSessionPhone(context: Context): String? = lastPhonePrefs(context).getString("address", null)
 
     /** `Settings.Global.BOOT_COUNT`, or -1 when it cannot be read. */
     fun bootCount(context: Context): Int =
@@ -41,12 +55,9 @@ internal object AutoStart {
     private fun adapter(context: Context): BluetoothAdapter? =
         runCatching { context.getSystemService(BluetoothManager::class.java)?.adapter }.getOrNull()
 
-    /** The iPhone the controller will target: the chosen one, else the bonded wireless candidates. */
-    fun bluetoothTargets(context: Context): Set<String> {
-        DiPlayPreferences.phoneAddress(context)?.takeIf { it.isNotBlank() }?.let { return setOf(it.uppercase()) }
-        val bonded = runCatching { adapter(context)?.bondedDevices }.getOrNull().orEmpty()
-        return wirelessIphoneAddresses(bonded, true)
-    }
+    /** The iPhone allowed to start CarPlay by itself: the chosen one, else the one of the last session, else none. */
+    fun bluetoothTargets(context: Context): Set<String> =
+        AutoStartTargets.select(DiPlayPreferences.phoneAddress(context), lastSessionPhone(context))
 
     fun bluetoothState(context: Context): IphoneWaitPolicy.Poll =
         BluetoothLinkProbe.poll(adapter(context), bluetoothTargets(context))
@@ -54,7 +65,8 @@ internal object AutoStart {
     /** Same readiness the host applies before it switches to wireless by itself. */
     fun wirelessPossible(context: Context): Boolean = runCatching {
         val bonded = adapter(context)?.bondedDevices.orEmpty()
-        val paired = !DiPlayPreferences.phoneAddress(context).isNullOrBlank() || hasBondedIphone(bonded, true)
+        val paired = bluetoothTargets(context).isNotEmpty() &&
+            (!DiPlayPreferences.phoneAddress(context).isNullOrBlank() || hasBondedIphone(bonded, true))
         val configured = WirelessReadiness.configured(
             AirPlayPersistence.loadWirelessHotspotMode(context),
             AirPlayPersistence.loadManualHotspotSsid(context), AirPlayPersistence.loadManualHotspotPassphrase(context),
@@ -63,22 +75,51 @@ internal object AutoStart {
         WirelessReadiness.possible(paired, configured)
     }.getOrDefault(false)
 
-    /** Disconnect, a Recents swipe or the notification button: the driver wants CarPlay off. */
-    fun manualStop(context: Context, source: String) {
+    /**
+     * Disconnect, a Recents swipe or the notification button: the driver wants CarPlay off.
+     * [onlyIfActive]: the swipe of a task that held no CarPlay sets no block.
+     */
+    fun manualStop(context: Context, source: String, onlyIfActive: Boolean = false) {
         if (!AutoConnectSettings.supported) return
+        val existed = CarPlayHostPresence.busyOrJustEnded()
         val usb = usbIphone(context) != null
+        // A wired host or session may be re-enumerating: the phone is then missing from the list right now.
+        val wired = existed && !AirPlayPersistence.loadWirelessEnabled(context)
         val bt = when (bluetoothState(context)) {
             IphoneWaitPolicy.Poll.CONNECTED -> true
             IphoneWaitPolicy.Poll.NOT_CONNECTED -> false
             else -> null
         }
-        gate(context).onManualStop(usb, bt)
-        Log.i(TAG, "manual stop ($source): usbPresent=$usb btConnected=$bt")
+        gate(context).onManualStop(usb, bt, wired, sessionOrHostExisted = existed || !onlyIfActive)
+        Log.i(TAG, "manual stop ($source): usbPresent=$usb wired=$wired btConnected=$bt existed=$existed")
     }
 
+    /** A session turned active: remember which iPhone it was (the one connected over Bluetooth), for wireless auto-start. */
     fun sessionActive(context: Context) {
         if (!AutoConnectSettings.supported) return
         gate(context).onSessionActive()
+        val app = context.applicationContext
+        Thread({
+            runCatching {
+                val chosen = DiPlayPreferences.phoneAddress(app)
+                val adapter = adapter(app)
+                val bonded = adapter?.bondedDevices.orEmpty()
+                val connected = wirelessIphoneAddresses(bonded, true).filter {
+                    BluetoothLinkProbe.poll(adapter, setOf(it)) == IphoneWaitPolicy.Poll.CONNECTED
+                }
+                AutoStartTargets.sessionPhone(chosen, connected)?.let {
+                    lastPhonePrefs(app).edit().putString("address", it).commit()
+                }
+            }
+        }, "LivanPlay-AutoPhone").start()
+    }
+
+    /** A launch that waited behind the factory camera: false when it was automatic and is no longer allowed. */
+    fun deferredLaunchAllowed(context: Context, intent: android.content.Intent): Boolean {
+        if (!AutoConnectSettings.supported || !intent.getBooleanExtra(EXTRA_AUTO_START, false)) return true
+        val mode = if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) AutoStartGate.Mode.WIRED
+        else AutoStartGate.Mode.WIRELESS
+        return gate(context).stillAllowed(AutoConnectSettings.enabled(context), mode)
     }
 
     fun userStarted(context: Context) {

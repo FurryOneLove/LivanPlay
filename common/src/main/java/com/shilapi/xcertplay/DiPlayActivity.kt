@@ -419,6 +419,8 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         if (!AutoConnectSettings.supported) return
         val version = versionCodeLong()
         if (HeadUnitSetupStore.promptedVersion(this) == version) return
+        // Disabling QDLink under a running CarPlay session would disturb it: the next resume without one asks instead.
+        if (CarPlayHostPresence.busy()) return
         HeadUnitSetupStore.markPrompted(this, version)
         runHeadUnitSetup(mayPrompt = true)
     }
