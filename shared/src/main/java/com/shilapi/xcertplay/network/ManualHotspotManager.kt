@@ -34,6 +34,15 @@ class ManualHotspotManager(
     security: ManualHotspotSecurity,
     private val onDiagnostic: (String) -> Unit = {},
     private val isCancelled: () -> Boolean = { false },
+    /** Live frequency in MHz of the AP interface, for firmware whose public APIs hide it (tried before the driver ioctl). */
+    private val channelProbe: ((String) -> Int?)? = null,
+    /** BSSID of the AP interface from the vendor hostapd; used only when the interface MAC is masked. */
+    private val bssidProbe: ((String) -> String?)? = null,
+    /**
+     * The hotspot was already running when this start began and is not ours (ownership=observed),
+     * so it has been stable for a while: skip the 3-sample confirmation and the 2 s radio settle.
+     */
+    private val alreadyServing: Boolean = false,
 ) : WirelessHotspotManager {
     private val appContext = context.applicationContext
     private val interfaces = ManualHotspotInterfaces(appContext, onDiagnostic)
@@ -97,6 +106,7 @@ class ManualHotspotManager(
             cancelled = { closed || isCancelled() },
             pause = { millis -> synchronized(waitLock) { if (!closed && !isCancelled()) waitLock.wait(millis) } },
             log = {},
+            stableSamples = if (alreadyServing) 1 else WirelessStartupPolicy.STABLE_SAMPLES,
         ).await(timeoutMillis)
         confirmed = selected
         onDiagnostic("hotspot interface confirmed iface=${selected.name} index=${selected.index} atNs=${System.nanoTime()}")
@@ -104,7 +114,8 @@ class ManualHotspotManager(
         val localInterface = LocalHotspotInterface(selected.name, selected.address,
             runCatching { network?.hardwareAddress?.toMacAddressString() }.getOrNull()
                 ?.takeUnless { it == "02:00:00:00:00:00" || it == "00:00:00:00:00:00" }
-                ?: HotspotInterfaceBssid.read(selected.name))
+                ?: HotspotInterfaceBssid.read(selected.name)
+                ?: runCatching { bssidProbe?.invoke(selected.name) }.getOrNull()?.takeIf { HotspotInterfaceBssid.toBytes(it) != null })
         val connectionFrequency = frequencyFromConnectionInfo()
         val scanFrequency = frequencyFromScanResult(localInterface)
         val publicChannel = observedManualHotspotChannel(
@@ -114,8 +125,12 @@ class ManualHotspotManager(
             apFrequencyMHz = apConfiguration?.frequencyMHz,
         )
         // Only ECARX Android 9 hides everything above; ask the AP driver for its live frequency.
+        var radioSource = "none"
         val radioFrequency = if (publicChannel == 0 && VehiclePlatform.isEcarxIhu) {
-            readRadioFrequency(selected.name)
+            firstFrequency(
+                { probeFrequency(selected.name)?.also { radioSource = "probe" } },
+                { readRadioFrequency(selected.name)?.also { radioSource = "radio" } },
+            )
         } else {
             null
         }
@@ -132,6 +147,13 @@ class ManualHotspotManager(
             scanFrequency != null -> scanFrequency
             radioFrequency != null -> radioFrequency
             else -> null
+        }
+        val frequencySource = when {
+            apConfiguration?.frequencyMHz != null -> "ap"
+            connectionFrequency != null -> "connection"
+            scanFrequency != null -> "scan"
+            radioFrequency != null -> radioSource
+            else -> "none"
         }
         val security = apConfiguration?.security ?: expectedSecurity
         // Keep the existing IPv4-first endpoint selection and also publish the selected AP's
@@ -174,6 +196,14 @@ class ManualHotspotManager(
                     frequencyMHz?.let(::bandLabel) ?: observedBandLabel ?: "Auto"
             },
             backend = WirelessHotspotBackend.MANUAL_HOTSPOT,
+            frequencySource = frequencySource,
+            // The real Wi-Fi BSSID is the AP interface's MAC; telling the phone lets it find the
+            // network without scanning. Only the head unit is verified to report it correctly.
+            accessPointBssid = if (VehiclePlatform.isEcarxIhu) {
+                HotspotInterfaceBssid.toBytes(localInterface.hardwareAddress)
+            } else {
+                null
+            },
         )
     }
 
@@ -237,6 +267,13 @@ class ManualHotspotManager(
         }
     }
 
+    private fun probeFrequency(interfaceName: String): Int? {
+        val probe = channelProbe ?: return null
+        val frequency = runCatching { probe(interfaceName) }.getOrNull()?.takeIf { it > 0 }
+        onDiagnostic("Manual hotspot channel probe iface=$interfaceName frequency=${frequency ?: "unavailable"}")
+        return frequency
+    }
+
     private fun readRadioFrequency(interfaceName: String): Int? {
         val band = when (expectedBand) {
             ManualHotspotBand.GHZ_2_4 -> "2.4 GHz"
@@ -247,10 +284,10 @@ class ManualHotspotManager(
         val settled = LegacyHotspotRadio.awaitSettled(
             timeoutMs = RADIO_SETTLE_TIMEOUT_MS,
             cancelled = { closed || isCancelled() },
+            pause = { ms -> synchronized(waitLock) { if (!closed && !isCancelled()) waitLock.wait(ms) } },
+            settleMs = if (alreadyServing) 0L else LegacyHotspotRadio.Settled.DEFAULT_SETTLE_MS,
         ) {
-            val reading = LegacyHotspotRadio.read(interfaceName, band)
-            lastError = reading.error
-            reading.frequencyMHz
+            LegacyHotspotRadio.read(interfaceName, band).also { lastError = it.error }
         }
         onDiagnostic(
             if (settled != null) "Manual hotspot live radio iface=$interfaceName frequency=${settled}MHz channel=${wifiFrequencyMhzToChannel(settled)}"
@@ -426,4 +463,10 @@ private fun ManualHotspotSecurity.toIap2Security(): Iap2WirelessSecurity = when 
     ManualHotspotSecurity.WPA2 -> Iap2WirelessSecurity.WPA_WPA2
     ManualHotspotSecurity.WPA3_TRANSITION -> Iap2WirelessSecurity.WPA3_TRANSITION
     ManualHotspotSecurity.WPA3 -> Iap2WirelessSecurity.WPA3_ONLY
+}
+
+/** The first source that knows the frequency; later sources are not run. Order: channel probe, then the driver ioctl. */
+internal fun firstFrequency(vararg sources: () -> Int?): Int? {
+    for (source in sources) source()?.let { return it }
+    return null
 }

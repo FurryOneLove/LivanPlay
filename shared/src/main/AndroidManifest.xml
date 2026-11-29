@@ -26,8 +26,6 @@
         android:required="false" />
 
     <queries>
-        <!-- LivanDim draws CarPlay's next maneuver on the instrument cluster. -->
-        <package android:name="ru.who.livansetting" />
         <intent>
             <action android:name="android.settings.WIFI_SETTINGS" />
         </intent>

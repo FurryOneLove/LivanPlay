@@ -50,13 +50,9 @@
     <string name="basis_widest_width">最宽宽度</string>
     <string name="basis_longest_height">最长高度</string>
     <string name="preview_carplay_physical_size">CarPlay 物理尺寸：</string>
-    <string name="preview_driving_side">驾驶位：</string>
     <string name="preview_fullscreen">全屏：</string>
     <string name="preview_video_transport">视频传输：</string>
-    <string name="preview_location_reporting">位置上报：</string>
     <string name="preview_audio_channel_mapping">音频声道映射：</string>
-    <string name="driving_side_right">右侧</string>
-    <string name="driving_side_left">左侧</string>
     <string name="enabled_value">已启用</string>
     <string name="disabled_value">已停用</string>
     <string name="mapping_aaos_buses">AAOS 总线</string>
@@ -173,7 +169,6 @@
     <string name="done">完成</string>
     <string name="drag_to_move_pinch_to_zoom">拖动以移动，双指缩放</string>
     <string name="draw_outside_safe_area">允许绘制到安全区域外</string>
-    <string name="driving_side">驾驶方向</string>
     <string name="efficient_video">高效视频</string>
     <string name="enable_the_car_s_bluetooth_and_pair_your_iphone_first">请先打开车机蓝牙并配对 iPhone。</string>
     <string name="error">错误</string>
@@ -218,12 +213,10 @@
     <string name="language_section_title">语言</string>
     <string name="language_system_default">跟随系统</string>
     <string name="later">稍后</string>
-    <string name="left_hand_drive">左舵</string>
     <string name="linux_device_path_for_example_dev_i2c_1">Linux 设备路径，例如 /dev/i2c-1。</string>
     <string name="loading_image">正在加载图片</string>
     <string name="local_offline">本地离线</string>
     <string name="localonlyhotspot">LocalOnlyHotspot</string>
-    <string name="location">位置</string>
     <string name="longest_height">较长边</string>
     <string name="looking_for_your_paired_iphone">正在查找已配对的 iPhone…</string>
     <string name="made_possible_by_open_source">开源项目鸣谢</string>
@@ -261,7 +254,6 @@
     <string name="permissions_and_connection_help">权限与连接帮助</string>
     <string name="physical_length">物理长度</string>
     <string name="physical_size_basis">物理尺寸依据</string>
-    <string name="place_carplay_s_controls_closer_to_the_driver">将 CarPlay 控件移至更靠近驾驶员的一侧。</string>
     <string name="plug_your_iphone_into_a_usb_data_port_allow_carplay_when_y">将 iPhone 连接到支持数据传输的 USB 接口。\n手机出现提示时允许使用 CarPlay。</string>
     <string name="prefer_a_cable">想用数据线？</string>
     <string name="preparing_mfi_authentication">正在准备 MFi 认证</string>
@@ -274,11 +266,10 @@
     <string name="remote_server_address_is_required">必须填写远程服务器地址</string>
     <string name="remote_server_address_must_start_with_http_or_https">远程服务器地址必须以 http:// 或 https:// 开头</string>
     <string name="remote_token_contains_u_0000">远程令牌包含 U+0000</string>
-    <string name="report_android_location_to_the_iphone">向 iPhone 报告 Android 位置</string>
-    <string name="report_location_to_iphone">向 iPhone 报告位置</string>
     <string name="report_saved_open_it_from_your_file_manager_to_share_it">报告已保存。在文件管理器中打开即可分享。</string>
     <string name="reports_save_to_downloads_diplay">报告将保存到 Downloads/LivanPlay。</string>
     <string name="requesting_iphone_usb_permission">正在请求 iPhone USB 权限</string>
+    <string name="status_unlock_iphone">请解锁 iPhone</string>
     <string name="requesting_mfi_usb_permission">正在请求 MFi USB 权限</string>
     <string name="reset">重置</string>
     <string name="reset_and_connect">重置并连接</string>
@@ -287,7 +278,6 @@
     <string name="resolution">分辨率</string>
     <string name="return_from_car_settings_to_diplay_then_connect_accept_the">从车机设置返回 LivanPlay，然后连接。在 iPhone 上接受 CarPlay 提示。无需车机流量套餐；移动数据可用性取决于手机的网络设置。</string>
     <string name="review_app_permissions">查看应用权限</string>
-    <string name="right_hand_drive">右舵</string>
     <string name="running">运行中</string>
     <string name="s_0_3x">0.3x</string>
     <string name="s_1000_ms_most_stable">1000 毫秒 · 更稳定</string>
@@ -318,7 +308,6 @@
     <string name="saving_report">正在保存报告…</string>
     <string name="security">安全类型</string>
     <string name="selecting_carplay_configuration">正在选择 CarPlay 配置</string>
-    <string name="sends_precise_android_location_as_carplay_gps_data_when_th">iPhone 请求时，将 Android 精确位置作为 CarPlay GPS 数据发送。</string>
     <string name="server_address">服务器地址</string>
     <string name="set">设置</string>
     <string name="set_up_once_your_details_stay_saved_for_the_next_drive_cha">只需设置一次，信息会保存供下次驾驶使用。更改将在下次连接时生效。</string>
@@ -432,7 +421,6 @@
     <string name="hotspot_control_unsupported">当前固件不支持自动开启热点，请在车机设置中开启。</string>
     <string name="hotspot_control_timeout">等待车机热点开启超时，请在车机设置中开启。</string>
     <string name="hotspot_control_failed">车机热点开启失败，请在车机设置中开启。</string>
-    <string name="location_reporting_reconnects">更改此设置会重新连接当前 CarPlay 会话。</string>
     <string name="diagnostic_report_saved_in_app">由于公共保存位置不可用，报告已私密保存到 LivanPlay。您可以在此分享或查看报告。不会自动发送任何内容。</string>
     <string name="diagnostic_report_saved_to_path">报告已保存到：\n%1$s\n\n您也可以在此分享或查看报告。不会自动发送任何内容。</string>
     <string name="view_diagnostic_report">查看报告</string>
@@ -525,5 +513,5 @@
     <string name="setup_badge_adb">需要网络 ADB</string>
     <string name="setup_done_title">准备就绪</string>
     <string name="setup_done_description">现在连接你的 iPhone。之后可在设置中再次打开本向导。</string>
-    <string name="ihu_hotspot_hint">名称和密码必须与车机自身的热点一致（设置 → 网络 → 热点）。热点需使用 5 GHz 频段。</string>
+    <string name="ihu_hotspot_hint">名称和密码必须与车机自身的热点一致（设置 → 网络 → 热点）。热点需使用 5 GHz 频段。在此保存不会更改车机的热点。</string>
 </resources>

@@ -21,6 +21,8 @@ import java.util.concurrent.atomic.AtomicLong
 class IapTunnel(
     private val readKey: ByteArray,
     bindAddress: InetAddress = InetAddress.getByName("0.0.0.0"),
+    private val onInbound: () -> Unit = {},
+    private val onAccepted: (Socket) -> Unit = {},
 ) : Closeable {
     interface Listener {
         fun onOpen(remoteAddress: String?) {}
@@ -120,6 +122,7 @@ class IapTunnel(
                 return
             }
             accepted.setSoLinger(true, 0)
+            onAccepted(accepted)
             socket = accepted
             readCounter.set(0)
             peerConnected.countDown()
@@ -142,6 +145,7 @@ class IapTunnel(
                     listener.onDebug("AirPlay iAP tunnel peer EOF")
                     break
                 }
+                onInbound()
                 if (!announcedData) {
                     announcedData = true
                     listener.onDebug("AirPlay iAP tunnel received data")

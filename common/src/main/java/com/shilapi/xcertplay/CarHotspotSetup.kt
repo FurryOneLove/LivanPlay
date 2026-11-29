@@ -7,6 +7,7 @@ import com.shilapi.xcertplay.adb.AdbKeys
 import com.shilapi.xcertplay.adb.LocalAdb
 import com.shilapi.xcertplay.network.CarHotspotSettings
 import com.shilapi.xcertplay.orchestration.ManualHotspotValidation
+import com.shilapi.xcertplay.platform.VehiclePlatform
 
 /** Each grant is requested explicitly from settings; startup never calls this authorization path. */
 internal object CarHotspotSetup {
@@ -41,8 +42,10 @@ internal object CarHotspotSetup {
             access
         }
 
+    // On the head unit the hotspot turns its own Wi-Fi client off. A wireless attempt starts it in parallel
+    // with Bluetooth when the iPhone is actually there, so opening the app must not switch it on.
     fun shouldStartOnLaunch(context: Context, hasSession: Boolean): Boolean =
-        !hasSession && CarHotspotSettings.shouldEnable(context,
+        !VehiclePlatform.isEcarxIhu && !hasSession && CarHotspotSettings.shouldEnable(context,
             AirPlayPersistence.loadWirelessEnabled(context), AirPlayPersistence.loadWirelessHotspotMode(context)) &&
             ManualHotspotValidation.error(AirPlayPersistence.loadManualHotspotSsid(context),
                 AirPlayPersistence.loadManualHotspotPassphrase(context)) == null

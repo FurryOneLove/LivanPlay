@@ -8,8 +8,13 @@ class WirelessIphoneCandidatesTest {
     private val named = BondedPhone("BB", "My iPhone", emptySet())
     private val other = BondedPhone("CC", "Headphones", setOf("0000110b-0000-1000-8000-00805f9b34fb"))
 
-    @Test fun uuidBeatsNameOnIhu() {
-        assertEquals(listOf(renamed), wirelessIphoneCandidates(listOf(named, renamed, other), true))
+    @Test fun uuidComesFirstThenNameOnIhu() {
+        assertEquals(listOf(renamed, named), wirelessIphoneCandidates(listOf(named, renamed, other), true))
+    }
+
+    @Test fun deviceWithUuidAndNameIsListedOnce() {
+        val both = BondedPhone("DD", "iPhone 15", setOf(IAP2_IPHONE_UUID))
+        assertEquals(listOf(both, named), wirelessIphoneCandidates(listOf(named, both), true))
     }
 
     @Test fun nameIsUsedWhenNoUuidKnown() {
@@ -22,5 +27,14 @@ class WirelessIphoneCandidatesTest {
 
     @Test fun nothingMatchingYieldsEmpty() {
         assertEquals(emptyList<BondedPhone>(), wirelessIphoneCandidates(listOf(other), true))
+    }
+
+    @Test fun uniqueIap2PhonePicksOnlyAnUnambiguousUuidHolder() {
+        val a = BondedPhone("A", "Phone", setOf(IAP2_IPHONE_UUID))
+        val b = BondedPhone("B", "iPhone", emptySet())
+        val c = BondedPhone("C", "iPhone", setOf(IAP2_IPHONE_UUID.uppercase()))
+        assertEquals(a, uniqueIap2Phone(listOf(a, b)))
+        assertEquals(null, uniqueIap2Phone(listOf(a, c)))
+        assertEquals(null, uniqueIap2Phone(listOf(b)))
     }
 }

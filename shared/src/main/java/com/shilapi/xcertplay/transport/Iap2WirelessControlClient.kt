@@ -22,7 +22,7 @@ class Iap2WirelessControlClient(
 ) {
     fun run(
         identification: Iap2IdentificationConfig,
-        endpoint: Iap2WirelessCarPlayEndpoint,
+        endpoint: Iap2WirelessCarPlayEndpoint? = null,
         timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
         locationProvider: Iap2LocationProvider? = null,
         vehicleStatusProvider: VehicleStatusProvider? = null,
@@ -34,7 +34,14 @@ class Iap2WirelessControlClient(
         // The caller must prove that the current CarPlay session is usable before keeping it alive.
         keepAliveAfterDeadline: () -> Boolean = { false },
         onProgress: (String) -> Unit = {},
+        /**
+         * Supplies the endpoint on first use (0x5702 or 0x4300) instead of up front, so the link
+         * can identify and authenticate while the hotspot is still coming up. May block.
+         */
+        endpointProvider: (() -> Iap2WirelessCarPlayEndpoint)? = null,
     ): Iap2WirelessControlResult {
+        require(endpoint != null || endpointProvider != null) { "Either endpoint or endpointProvider is required" }
+        val resolvedEndpoint by lazy { endpoint ?: endpointProvider!!.invoke() }
         require(identification.wireless != null) {
             "Wireless control requires an Iap2IdentificationConfig with wireless transport"
         }
@@ -141,7 +148,7 @@ class Iap2WirelessControlClient(
                                 "iap2 0x5703 ignored: maximum Wi-Fi configuration sends reached",
                             )
                         } else {
-                            sendControl(accessoryWiFiConfiguration(endpoint))
+                            sendControl(accessoryWiFiConfiguration(resolvedEndpoint))
                             stage = later(
                                 stage,
                                 if (postTransport) {
@@ -163,8 +170,11 @@ class Iap2WirelessControlClient(
                     CARPLAY_AVAILABILITY -> {
                         onProgress("iap2 rx=0x4300 carplay-availability")
                         onProgress(carPlayAvailabilityDiagnostic(incoming))
+                        // Resolve first: the provider may block until the hotspot is up, and the
+                        // callback below validates that hotspot.
+                        val startEndpoint = resolvedEndpoint
                         beforeStartSession()
-                        sendStartSession(endpoint, ::sendControl, onStartSessionSent)
+                        sendStartSession(startEndpoint, ::sendControl, onStartSessionSent)
                         stage = later(stage, Iap2WirelessControlStage.CARPLAY_START_SENT)
                         carPlayStartSessionsSent++
                         onProgress("iap2 tx=0x4301 carplay-start-session")
@@ -195,7 +205,7 @@ class Iap2WirelessControlClient(
                                     "maximum Wi-Fi configuration sends reached",
                             )
                         } else {
-                            sendControl(accessoryWiFiConfiguration(endpoint))
+                            sendControl(accessoryWiFiConfiguration(resolvedEndpoint))
                             stage = later(
                                 stage,
                                 Iap2WirelessControlStage.POST_TRANSPORT_WIFI_CONFIG_SENT,

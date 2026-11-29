@@ -12,7 +12,7 @@ Install it on the **head unit**, not the iPhone. No jailbreak, dongle, Mac, acco
 | --- | --- |
 | Wired CarPlay over USB | Picture, sound and touch confirmed |
 | Wireless CarPlay over the head unit's own hotspot | Bluetooth start-up confirmed; the full session is still being tested |
-| Next turn on the instrument cluster through LivanDim | Implemented; not yet checked on the car |
+| Route guidance broadcast for other apps such as LivanDim | Implemented; not yet checked on the car |
 | Wi-Fi Direct | Not offered: it crashes the head unit's system process on this firmware |
 
 This is not an Apple-certified accessory. Compatibility with every iPhone and iOS version is not guaranteed.
@@ -25,7 +25,7 @@ This is not an Apple-certified accessory. Compatibility with every iPhone and iO
 - **QDLink.** The stock QDLink app also grabs an iPhone over USB. Disable it before using wired CarPlay:
   `adb shell pm disable-user --user 0 com.neusoft.ssp.ces.c4.car.assistant`
 - **Wireless.** Turn Bluetooth on, pair the iPhone with the head unit, switch the head unit's Wi-Fi hotspot on, and save the hotspot's exact name and password in **Settings → Connection setup**. Android 9 does not let an app read them, so a typo fails silently.
-- **Instrument cluster.** With LivanDim (`ru.who.livansetting`) installed and its navigation output on, LivanPlay sends CarPlay's next maneuver, its distance, the remaining distance and time, and the street. There is no switch: nothing is sent while CarPlay has no route, and every message names LivanPlay as its source so that LivanDim lets one navigation source hold the cluster at a time. CarPlay passes no speed limit, so the speed-limit sign stays off.
+- **Route guidance.** LivanPlay publishes CarPlay's next maneuver, distances, remaining time and road as a generic broadcast, `ru.who.livanplay.ROUTE_GUIDANCE`, that any app can receive at runtime; apps such as LivanDim adapt to it. Nothing is sent while CarPlay has no route, and nothing is addressed to a particular app. See [the contract](docs/ROUTE_GUIDANCE_BROADCAST.md).
 
 ## Build
 

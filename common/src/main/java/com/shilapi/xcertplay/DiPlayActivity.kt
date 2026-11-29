@@ -44,7 +44,11 @@ import com.shilapi.xcertplay.airplay.CarPlayDisplayScale
 import com.shilapi.xcertplay.compat.closeCompat
 import com.shilapi.xcertplay.host.R
 import com.shilapi.xcertplay.network.CarHotspotSettings
+import com.shilapi.xcertplay.ui.LivanButtons
+import com.shilapi.xcertplay.ui.SettingButton
+import com.shilapi.xcertplay.network.CarHotspotStatus
 import com.shilapi.xcertplay.network.CarHotspotTethering
+import com.shilapi.xcertplay.privileged.HotspotOwnership
 import com.shilapi.xcertplay.network.WifiP2pChannels
 import com.shilapi.xcertplay.orchestration.WirelessHotspotMode
 import com.shilapi.xcertplay.settings.SettingsTheme
@@ -64,7 +68,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 internal enum class SettingsCategory {
-    OVERVIEW, CONNECTION, DISPLAY, AUDIO, NAVIGATION, VEHICLE, LANGUAGE, ABOUT, DIAGNOSTICS, ADVANCED,
+    OVERVIEW, CONNECTION, DISPLAY, AUDIO, VEHICLE, LANGUAGE, ABOUT, DIAGNOSTICS, ADVANCED,
 }
 
 /** A settings card. Every entry needs one category in [SettingsInformationArchitecture]; see AGENTS.md. */
@@ -80,7 +84,6 @@ internal enum class SettingsSection {
     ADVANCED_MEDIA,
     CAR_BUTTON,
     AUDIO_ROUTING,
-    LOCATION,
     PERMISSIONS_AND_HELP,
     LANGUAGE,
 }
@@ -98,7 +101,6 @@ internal object SettingsInformationArchitecture {
         ),
         SettingsCategory.DISPLAY to setOf(SettingsSection.DISPLAY_AND_PERFORMANCE),
         SettingsCategory.AUDIO to setOf(SettingsSection.AUDIO_ROUTING),
-        SettingsCategory.NAVIGATION to setOf(SettingsSection.LOCATION),
         SettingsCategory.VEHICLE to setOf(
             SettingsSection.CARPLAY_CONTROLS,
             SettingsSection.WHEEL_KEYS,
@@ -198,14 +200,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             DiPlayPreferences.saveConnectOnPhoneBluetooth(this, false)
             render()
             permissionHelp(getString(R.string.nearby_devices), getString(R.string.allow_nearby_devices_so_diplay_can_connect_to_your_paired))
-        }
-    }
-    private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (hasPreciseLocation()) {
-            applyLocationReporting(true)
-        } else {
-            render()
-            permissionHelp(getString(R.string.location), getString(R.string.allow_precise_location_for_diplay_in_the_head_unit_s_app_p))
         }
     }
     private val iconPicker = registerForActivityResult(ActivityResultContracts.GetContent(), ::cropIcon)
@@ -875,7 +869,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         SettingsCategory.CONNECTION -> R.drawable.ic_dp_connection
         SettingsCategory.DISPLAY -> R.drawable.ic_dp_display
         SettingsCategory.AUDIO -> R.drawable.ic_dp_audio
-        SettingsCategory.NAVIGATION -> R.drawable.ic_dp_navigation
         SettingsCategory.VEHICLE -> R.drawable.ic_dp_vehicle
         SettingsCategory.DIAGNOSTICS -> R.drawable.ic_dp_diagnostics
         SettingsCategory.ADVANCED -> R.drawable.ic_dp_advanced
@@ -888,7 +881,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         SettingsCategory.CONNECTION -> R.string.connection
         SettingsCategory.DISPLAY -> R.string.settings_display
         SettingsCategory.AUDIO -> R.string.audio
-        SettingsCategory.NAVIGATION -> R.string.settings_navigation
         SettingsCategory.VEHICLE -> R.string.settings_vehicle
         SettingsCategory.DIAGNOSTICS -> R.string.diagnostics
         SettingsCategory.ADVANCED -> R.string.settings_advanced
@@ -902,7 +894,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             SettingsCategory.CONNECTION -> connectionSettings(content)
             SettingsCategory.DISPLAY -> displaySettings(content)
             SettingsCategory.AUDIO -> audioSettings(content)
-            SettingsCategory.NAVIGATION -> navigationSettings(content)
             SettingsCategory.VEHICLE -> vehicleSettings(content)
             SettingsCategory.DIAGNOSTICS -> diagnosticsSettings(content)
             SettingsCategory.ADVANCED -> advancedSettings(content)
@@ -933,7 +924,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             SettingsCategory.CONNECTION to R.string.settings_connection_summary,
             SettingsCategory.DISPLAY to R.string.settings_display_summary,
             SettingsCategory.AUDIO to R.string.settings_audio_summary,
-            SettingsCategory.NAVIGATION to R.string.settings_navigation_summary,
             SettingsCategory.VEHICLE to R.string.settings_vehicle_summary,
             SettingsCategory.LANGUAGE to R.string.settings_language_summary,
             SettingsCategory.ABOUT to R.string.about_diplay,
@@ -1088,9 +1078,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             AirPlayPersistence.saveHideBottomBar(this@DiPlayActivity, enabled)
             applyFullscreenMode()
         }
-        toggle(this, getString(R.string.report_location_to_iphone),
-            "${getString(R.string.location_reporting_reconnects)} ${getString(R.string.sends_precise_android_location_as_carplay_gps_data_when_th)}",
-            AirPlayPersistence.loadLocationReportingEnabled(this@DiPlayActivity), save = ::onLocationReportingChanged)
         Unit
     }
 
@@ -1162,11 +1149,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     private fun audioSettings(content: LinearLayout) {
         settingsPageTitle(content, getString(R.string.audio), getString(R.string.settings_audio_summary))
         renderSections(content, SettingsInformationArchitecture.sectionsByCategory.getValue(SettingsCategory.AUDIO))
-    }
-
-    private fun navigationSettings(content: LinearLayout) {
-        settingsPageTitle(content, getString(R.string.settings_navigation), getString(R.string.settings_navigation_summary))
-        renderSections(content, SettingsInformationArchitecture.sectionsByCategory.getValue(SettingsCategory.NAVIGATION))
     }
 
     private fun vehicleSettings(content: LinearLayout) {
@@ -1317,17 +1299,19 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     private fun allSettingsSections(content: LinearLayout) {
         filteredSection(content, SettingsSection.CARPLAY_CONTROLS,
             getString(R.string.carplay_controls), R.drawable.ic_dp_controls) { card ->
-            val gestureFingers = listOf(2, 3, 4)
-            choice(card, getString(R.string.settings_gesture_fingers_label),
-                gestureFingers.map { getString(R.string.settings_gesture_fingers_option, it) },
-                gestureFingers.indexOf(AirPlayPersistence.loadSettingsGestureFingers(this)).coerceAtLeast(0),
-                reconnects = false) {
-                AirPlayPersistence.saveSettingsGestureFingers(this, gestureFingers[it])
+            // Release IHU builds have no three-finger host menu, so the finger count has nothing to open.
+            if (HostSettingsMenuPolicy.enabled(this)) {
+                val gestureFingers = listOf(2, 3, 4)
+                choice(card, getString(R.string.settings_gesture_fingers_label),
+                    gestureFingers.map { getString(R.string.settings_gesture_fingers_option, it) },
+                    gestureFingers.indexOf(AirPlayPersistence.loadSettingsGestureFingers(this)).coerceAtLeast(0),
+                    reconnects = false) {
+                    AirPlayPersistence.saveSettingsGestureFingers(this, gestureFingers[it])
+                }
+                card.addView(label(getString(R.string.settings_gesture_fingers_hint), 14, MUTED).apply {
+                    setPadding(0, dp(10), 0, 0)
+                })
             }
-            card.addView(label(getString(R.string.settings_gesture_fingers_hint), 14, MUTED).apply {
-                setPadding(0, dp(10), 0, 0)
-            })
-            toggle(card, getString(R.string.right_hand_drive), getString(R.string.place_carplay_s_controls_closer_to_the_driver), AirPlayPersistence.loadRightHandDrive(this)) { AirPlayPersistence.saveRightHandDrive(this, it); markReconnectNeeded() }
         }
         filteredSection(content, SettingsSection.WHEEL_KEYS,
             getString(R.string.settings_wheel_keys), R.drawable.ic_dp_controls, ::wheelKeysSettings)
@@ -1560,13 +1544,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 bufferPresets.indexOf(AirPlayPersistence.loadMediaBufferMillis(this)).coerceAtLeast(0)) {
                 AirPlayPersistence.saveMediaBufferMillis(this, bufferPresets[it])
             }
-        }
-        filteredSection(content, SettingsSection.LOCATION,
-            getString(R.string.location), R.drawable.ic_dp_navigation) { card ->
-            toggle(card, getString(R.string.report_location_to_iphone),
-                getString(R.string.sends_precise_android_location_as_carplay_gps_data_when_th),
-                AirPlayPersistence.loadLocationReportingEnabled(this), save = ::onLocationReportingChanged)
-            card.addView(label(getString(R.string.location_reporting_reconnects), 14, MUTED))
         }
         filteredSection(content, SettingsSection.PERMISSIONS_AND_HELP,
             getString(R.string.permissions_and_connection_help), R.drawable.ic_dp_permissions) { card ->
@@ -1867,10 +1844,13 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         if (!startupHotspotEligible()) return
         val app = applicationContext
         Thread({
-            val result = CarHotspotTethering.enable(app,
-                isCancelled = { startupHotspotCancelled || !startupHotspotEligible() },
-                log = { Log.i("DiPlay-Hotspot", it) },
-            )
+            // A hotspot started here is ours too: a later cable session may give it back.
+            val result = HotspotOwnership.startHotspot(app) {
+                CarHotspotTethering.enable(app,
+                    isCancelled = { startupHotspotCancelled || !startupHotspotEligible() },
+                    log = { Log.i("DiPlay-Hotspot", it) },
+                )
+            }
             runOnUiThread {
                 if (isFinishing || isDestroyed || result == CarHotspotTethering.Result.CANCELLED) return@runOnUiThread
                 hotspotStartupResult = result
@@ -1898,8 +1878,13 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             .setNegativeButton(getString(R.string.cancel), null).show()
     }
 
-    // Firmware without the AOSP tether screen falls back to Wi-Fi settings.
+    // The head unit has its own "Car Hotspot" page behind AP_SETTINGS (the AOSP page hides the hotspot there).
+    // Other firmware without the AOSP tether screen falls back to Wi-Fi settings.
     private fun openCarWifiSettings() {
+        if (VehiclePlatform.isEcarxIhu) {
+            val carHotspot = Intent(CAR_HOTSPOT_SETTINGS_ACTION)
+            if (packageManager.resolveActivity(carHotspot, 0) != null && runCatching { startActivity(carHotspot) }.isSuccess) return
+        }
         val hotspot = Intent("com.android.settings.WIFI_TETHER_SETTINGS")
         if (packageManager.resolveActivity(hotspot, 0) != null && runCatching { startActivity(hotspot) }.isSuccess) return
         openSystem(Intent(Settings.ACTION_WIRELESS_SETTINGS))
@@ -1990,9 +1975,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                     getString(R.string.default_connection_description), DiPlayPreferences.autoConnect(this)) {
                     DiPlayPreferences.saveAutoConnect(this, it)
                 }
-                SetupGuide.Feature.LOCATION -> toggle(card, getString(R.string.report_location_to_iphone),
-                    getString(R.string.sends_precise_android_location_as_carplay_gps_data_when_th),
-                    AirPlayPersistence.loadLocationReportingEnabled(this), save = ::onLocationReportingChanged)
             }
             card.addView(setupBadges(entry))
         }
@@ -2248,10 +2230,12 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     private fun askHotspotCredentials(existingWifi: Boolean = false, done: (String, String) -> Unit) {
         val dialogContext = appDialogContext()
         val fields = column().apply { setPadding(dp(24), dp(12), dp(24), dp(12)) }
-        fields.addView(label(getString(if (existingWifi) R.string.existing_wifi_instructions else R.string.copy_these_from_the_car_s_hotspot_settings_use_5_ghz_if_av), 16, MUTED))
-        if (!existingWifi && com.shilapi.xcertplay.platform.VehiclePlatform.isEcarxIhu) {
-            fields.addView(label(getString(R.string.ihu_hotspot_hint), 16, MUTED).apply { setPadding(0, dp(8), 0, dp(8)) })
+        val instructions = when {
+            existingWifi -> R.string.existing_wifi_instructions
+            com.shilapi.xcertplay.platform.VehiclePlatform.isEcarxIhu -> R.string.ihu_hotspot_hint
+            else -> R.string.copy_these_from_the_car_s_hotspot_settings_use_5_ghz_if_av
         }
+        fields.addView(label(getString(instructions), 16, MUTED))
         val ssid = EditText(dialogContext).apply {
             hint = getString(if (existingWifi) R.string.existing_wifi_ssid else R.string.hotspot_name)
             setText(if (existingWifi) AirPlayPersistence.loadExistingWifiSsid(this@DiPlayActivity) else storedSsid())
@@ -2584,9 +2568,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         return action != WheelZoomKeys.Action.PASS || super.dispatchKeyEvent(event)
     }
 
-    private fun hasPreciseLocation() =
-        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-
     private fun reconnectIfRunning() {
         if (CarPlayBackgroundSession.hasSession()) connect(AirPlayPersistence.loadWirelessEnabled(this))
     }
@@ -2613,29 +2594,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         }, LinearLayout.LayoutParams(-2, dp(52)).apply { marginStart = dp(12) })
         reconnectBar = this
         refreshReconnectBar()
-    }
-
-    private fun onLocationReportingChanged(enabled: Boolean) {
-        if (enabled && !hasPreciseLocation()) {
-            // Keep the switch off until precise location is actually granted.
-            render()
-            locationPermission.launch(arrayOf(
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION,
-            ))
-            return
-        }
-        applyLocationReporting(enabled)
-    }
-
-    private fun applyLocationReporting(enabled: Boolean) {
-        if (AirPlayPersistence.loadLocationReportingEnabled(this) == enabled) return
-        AirPlayPersistence.saveLocationReportingEnabled(this, enabled)
-        render()
-        // Location support is advertised during iAP2 identification, so both enabling and
-        // disabling it require a new session. The host also refreshes its location service type.
-        if (CarPlayBackgroundSession.hasSession()) connect(AirPlayPersistence.loadWirelessEnabled(this))
-        else toast(getString(R.string.saved_for_your_next_connection))
     }
 
     private fun applyWirelessLink(mode: WirelessHotspotMode) {
@@ -3474,24 +3432,10 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     }
 
     private fun button(title: String, primary: Boolean, click: () -> Unit) = SettingButton(this, MUTED, ACCENT).apply {
-        isAllCaps = false; textSize = 18f; setTextColor(if (primary) ON_ACCENT else TEXT)
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(RIPPLE), rounded(if (primary) ACCENT else BUTTON, if (primary) ACCENT else BORDER), null)
-        setPadding(dp(16), 0, dp(16), 0); minHeight = dp(56); stateListAnimator = null
-        compoundDrawablePadding = dp(12)
-        foreground = focusRing()
+        LivanButtons.style(this, palette, primary)
         text = title
         searchIndexSink?.add(title.substringBefore(VALUE_SEPARATOR))
         setOnClickListener { click() }
-        doOnLayout {
-            // Short buttons retain the full-size button's corner proportions.
-            val radius = minOf(dp(20).toFloat(), height * 20f / cornerReferenceHeight)
-            background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(RIPPLE),
-                rounded(if (primary) ACCENT else BUTTON, if (primary) ACCENT else BORDER).apply {
-                    cornerRadius = radius
-                }, null)
-            foreground = focusRing((radius / resources.displayMetrics.density).roundToInt())
-        }
     }
 
     private fun iconButton(icon: Int, description: String, click: () -> Unit) = ImageButton(this).apply {
@@ -3516,45 +3460,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     private fun actionButton(title: String, primary: Boolean, click: () -> Unit) =
         button(title, primary, click).apply { action = true; text = title }
 
-    /**
-     * Text in the "Title · Value" form opens a choice, so it reads as a setting row:
-     * start-aligned, muted value, chevron. Any other text stays a centred action button.
-     * The plain text is unchanged, so callers and tests keep matching "Title · Value".
-     */
-    private class SettingButton(
-        context: android.content.Context,
-        private val muted: Int,
-        private val accent: Int,
-    ) : Button(context) {
-        var action = false
-        var cornerReferenceHeight = 56
-        var contentOffsetY = 0f
-
-        override fun onDraw(canvas: android.graphics.Canvas) {
-            val checkpoint = canvas.save()
-            canvas.translate(0f, contentOffsetY)
-            super.onDraw(canvas)
-            canvas.restoreToCount(checkpoint)
-        }
-
-        override fun setText(text: CharSequence?, type: BufferType?) {
-            val split = if (action) -1 else text?.indexOf(VALUE_SEPARATOR) ?: -1
-            if (text == null || split <= 0) {
-                super.setText(text, type)
-                gravity = Gravity.CENTER
-                setCompoundDrawablesRelative(null, null, null, null)
-                return
-            }
-            val styled = android.text.SpannableString(text).apply {
-                setSpan(android.text.style.ForegroundColorSpan(muted), split, text.length,
-                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            super.setText(styled, BufferType.SPANNABLE)
-            gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            setCompoundDrawablesRelativeWithIntrinsicBounds(null, null,
-                context.getDrawable(R.drawable.ic_dp_chevron)?.mutate()?.apply { setTint(accent) }, null)
-        }
-    }
     // Remote and D-pad users need to see where they are; touch mode never shows it.
     private fun focusRing(radiusDp: Int = 20) = android.graphics.drawable.StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
@@ -3728,9 +3633,11 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) &&
                 !intent.hasExtra("page")
 
+        /** ecarx.settings "Car Hotspot" page. */
+        private const val CAR_HOTSPOT_SETTINGS_ACTION = "android.settings.AP_SETTINGS"
         private const val APPEARANCE_POLL_MILLIS = 2_000L
         private const val APPEARANCE_BUTTON_TAG = "app_appearance_button"
-        private const val VALUE_SEPARATOR = " · "
+        private const val VALUE_SEPARATOR = SettingButton.VALUE_SEPARATOR
         private const val SEARCH_HIGHLIGHT_MILLIS = 900L
         private const val SPACER = "spacer"
         private const val CONTROL_HEIGHT_DP = 60

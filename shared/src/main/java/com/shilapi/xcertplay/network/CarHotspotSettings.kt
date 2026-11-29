@@ -3,11 +3,14 @@ package com.shilapi.xcertplay.network
 import android.content.Context
 import com.shilapi.xcertplay.adb.LocalAdb
 import com.shilapi.xcertplay.orchestration.WirelessHotspotMode
+import com.shilapi.xcertplay.platform.VehiclePlatform
 
 object CarHotspotSettings {
     private fun prefs(context: Context) = context.getSharedPreferences("diplay_car_hotspot", Context.MODE_PRIVATE)
 
-    fun enabled(context: Context): Boolean = prefs(context).getBoolean("auto_enable", false)
+    /** On the head unit the hotspot is the connection path, so it starts by itself unless the driver turned that off. */
+    fun enabled(context: Context): Boolean =
+        prefs(context).getBoolean("auto_enable", VehiclePlatform.isEcarxIhu)
 
     fun setEnabled(context: Context, enabled: Boolean) =
         prefs(context).edit().putBoolean("auto_enable", enabled).apply()

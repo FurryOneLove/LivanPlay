@@ -50,13 +50,9 @@
     <string name="basis_widest_width">widest width</string>
     <string name="basis_longest_height">longest height</string>
     <string name="preview_carplay_physical_size">CarPlay physical size:\u0020</string>
-    <string name="preview_driving_side">Driving side:\u0020</string>
     <string name="preview_fullscreen">Fullscreen:\u0020</string>
     <string name="preview_video_transport">Video transport:\u0020</string>
-    <string name="preview_location_reporting">Location reporting:\u0020</string>
     <string name="preview_audio_channel_mapping">Audio channel mapping:\u0020</string>
-    <string name="driving_side_right">right</string>
-    <string name="driving_side_left">left</string>
     <string name="enabled_value">enabled</string>
     <string name="disabled_value">disabled</string>
     <string name="mapping_aaos_buses">AAOS buses</string>
@@ -179,7 +175,6 @@
     <string name="done">Done</string>
     <string name="drag_to_move_pinch_to_zoom">Drag to move, pinch to zoom</string>
     <string name="draw_outside_safe_area">Draw outside safe area</string>
-    <string name="driving_side">Driving side</string>
     <string name="efficient_video">Efficient video</string>
     <string name="enable_the_car_s_bluetooth_and_pair_your_iphone_first">Enable the car’s Bluetooth and pair your iPhone first.</string>
     <string name="error">Error</string>
@@ -219,12 +214,10 @@
     <string name="keep_bluetooth_and_wi_fi_on_your_iphone_pair_with_the_car">Keep Bluetooth and Wi-Fi on your iPhone. Pair with the car’s Bluetooth, then select your iPhone here. Allow Nearby devices when asked.</string>
     <string name="keep_your_iphone_nearby_with_bluetooth_and_wi_fi_on_allow">Keep your iPhone nearby with Bluetooth and Wi-Fi on.\nAllow CarPlay if your iPhone asks.</string>
     <string name="later">Later</string>
-    <string name="left_hand_drive">Left-hand drive</string>
     <string name="linux_device_path_for_example_dev_i2c_1">Linux device path, for example /dev/i2c-1.</string>
     <string name="loading_image">Loading image</string>
     <string name="local_offline">Local offline</string>
     <string name="localonlyhotspot">LocalOnlyHotspot</string>
-    <string name="location">Location</string>
     <string name="longest_height">Longest height</string>
     <string name="looking_for_your_paired_iphone">Looking for your paired iPhone…</string>
     <string name="made_possible_by_open_source">Made possible by open source</string>
@@ -262,7 +255,6 @@
     <string name="permissions_and_connection_help">Permissions and connection help</string>
     <string name="physical_length">Physical length</string>
     <string name="physical_size_basis">Physical size basis</string>
-    <string name="place_carplay_s_controls_closer_to_the_driver">Place CarPlay’s controls closer to the driver.</string>
     <string name="plug_your_iphone_into_a_usb_data_port_allow_carplay_when_y">Plug your iPhone into a USB data port.\nAllow CarPlay when your iPhone asks.</string>
     <string name="prefer_a_cable">Prefer a cable?</string>
     <string name="preparing_mfi_authentication">Preparing MFi authentication</string>
@@ -275,11 +267,10 @@
     <string name="remote_server_address_is_required">Remote server address is required</string>
     <string name="remote_server_address_must_start_with_http_or_https">Remote server address must start with http:// or https://</string>
     <string name="remote_token_contains_u_0000">Remote token contains U+0000</string>
-    <string name="report_android_location_to_the_iphone">Report Android location to the iPhone</string>
-    <string name="report_location_to_iphone">Report location to iPhone</string>
     <string name="report_saved_open_it_from_your_file_manager_to_share_it">Report saved. Open it from your file manager to share it.</string>
     <string name="reports_save_to_downloads_diplay">Reports save to Downloads/LivanPlay.\u0020</string>
     <string name="requesting_iphone_usb_permission">Requesting iPhone USB permission</string>
+    <string name="status_unlock_iphone">Unlock your iPhone</string>
     <string name="requesting_mfi_usb_permission">Requesting MFi USB permission</string>
     <string name="reset">Reset</string>
     <string name="reset_and_connect">Reset and connect</string>
@@ -288,7 +279,6 @@
     <string name="resolution">Resolution</string>
     <string name="return_from_car_settings_to_diplay_then_connect_accept_the">Return from car settings to LivanPlay, then connect. Accept the CarPlay prompt on your iPhone. A car internet plan is not required; mobile data availability depends on your phone’s network settings.</string>
     <string name="review_app_permissions">Review app permissions</string>
-    <string name="right_hand_drive">Right-hand drive</string>
     <string name="running">Running</string>
     <string name="s_0_3x">0.3x</string>
     <string name="s_1000_ms_most_stable">1000 ms · most stable</string>
@@ -319,7 +309,6 @@
     <string name="saving_report">Saving report…</string>
     <string name="security">Security</string>
     <string name="selecting_carplay_configuration">Selecting CarPlay configuration</string>
-    <string name="sends_precise_android_location_as_carplay_gps_data_when_th">Sends precise Android location as CarPlay GPS data when the iPhone requests it.</string>
     <string name="server_address">Server address</string>
     <string name="set">Set</string>
     <string name="set_up_once_your_details_stay_saved_for_the_next_drive_cha">Set up once. Your details stay saved for the next drive. Changes apply to your next connection.</string>
@@ -329,7 +318,6 @@
     <string name="settings_your_setup">Your setup</string>
     <string name="settings_quick_settings">Quick settings</string>
     <string name="settings_display">Display</string>
-    <string name="settings_navigation">Navigation</string>
     <string name="settings_vehicle">Vehicle</string>
     <string name="settings_advanced">Advanced</string>
     <string name="settings_advanced_subtitle">Experimental and vehicle-specific controls for experienced users</string>
@@ -349,7 +337,6 @@
     <string name="settings_connection_summary">Phone, cable, wireless and automatic connection</string>
     <string name="settings_display_summary">Appearance, full screen, resolution and frame rate</string>
     <string name="settings_audio_summary">Speaker routing and music buffering</string>
-    <string name="settings_navigation_summary">Location reporting</string>
     <string name="settings_vehicle_summary">Driving side, wheel keys, car button and CarPlay gestures</string>
     <string name="settings_reconnect_pending">Saved. Some changes apply when CarPlay reconnects.</string>
     <string name="settings_reconnect_now">Reconnect now</string>
@@ -468,7 +455,6 @@
     <string name="hotspot_control_unsupported">This firmware does not support automatic hotspot startup. Open the hotspot in car settings.</string>
     <string name="hotspot_control_timeout">Timed out waiting for the car hotspot. Open the hotspot in car settings.</string>
     <string name="hotspot_control_failed">The car could not start its hotspot. Open the hotspot in car settings.</string>
-    <string name="location_reporting_reconnects">Changing this setting reconnects an active CarPlay session.</string>
     <string name="diagnostic_report_saved_in_app">Your report was saved privately in LivanPlay because a public save location was unavailable. Share it or view it here. Nothing is sent automatically.</string>
     <string name="diagnostic_report_saved_to_path">Your report was saved to:\n%1$s\n\nYou can also share it or view it here. Nothing is sent automatically.</string>
     <string name="view_diagnostic_report">View report</string>
@@ -503,6 +489,7 @@
     <string name="wheel_key_service_description">Lets LivanPlay use the steering-wheel keys chosen in its settings while CarPlay is not on screen. It only receives key presses and does not read the screen.</string>
     <string name="hotspot_network_not_ready">Hotspot network is not ready</string>
     <string name="first_tcp_timeout">The iPhone did not connect to CarPlay in time</string>
+    <string name="waiting_for_iphone_wake">Waiting for the iPhone. Turn on Bluetooth on the iPhone or connect the cable.</string>
     <string name="wireless_startup_retries_exhausted">Automatic retries stopped. Check the connection and retry manually.</string>
     <string name="retry_carplay_connection">Retry connection</string>
     <string name="carplay_dock">CarPlay dock</string>
@@ -561,5 +548,5 @@
     <string name="setup_badge_adb">Needs ADB over network</string>
     <string name="setup_done_title">You’re ready</string>
     <string name="setup_done_description">Connect your iPhone now. You can open this guide again from Settings.</string>
-    <string name="ihu_hotspot_hint">The name and password must match the head unit’s own hotspot (Settings → Network → Hotspot). The hotspot must be on the 5 GHz band.</string>
+    <string name="ihu_hotspot_hint">The name and password must match the head unit’s own hotspot (Settings → Network → Hotspot). The hotspot must be on the 5 GHz band. Saving here does not change the head unit’s hotspot.</string>
 </resources>

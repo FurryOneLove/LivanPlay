@@ -22,6 +22,14 @@ class ManualHotspotReadinessTest {
         sample, cancel, { now += it }, { now },
     ).await(timeout)
 
+    @Test fun alreadyServingHotspotNeedsOnlyOneSample() {
+        val selected = ManualHotspotReadiness(
+            { snapshot(iface()) }, { false }, { now += it }, { now }, stableSamples = 1,
+        ).await(1_500)
+        assertEquals("wlan0", selected.name)
+        assertEquals(0L, now)
+    }
+
     @Test fun ethernetFirstWaitsForStableWireless() {
         val selected = await {
             if (now < 500) snapshot(iface("eth0")) else snapshot(iface("eth0"), iface())

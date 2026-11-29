@@ -7,6 +7,7 @@ import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbRequest
 import android.os.Build
 import android.util.Log
+import com.shilapi.xcertplay.network.NcmWritePolicy
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.util.ArrayDeque
@@ -28,6 +29,8 @@ class NcmUsbBridge internal constructor(
     private val claimedInterfaces: List<UsbInterface>,
     descriptorHostMac: ByteArray?,
     private val onDiagnostic: (String) -> Unit = {},
+    private val controlInterfaceId: Int = -1,
+    private val onNetworkConnection: (Boolean) -> Unit = {},
 ) : Closeable {
     private val descriptorMac = descriptorHostMac?.copyOf()
     val hostMac: ByteArray? get() = descriptorMac?.copyOf()
@@ -60,10 +63,24 @@ class NcmUsbBridge internal constructor(
         }
     }
 
-    /** Wraps one Ethernet frame in one NTB16 block and writes it to bulk OUT. */
-    fun send(frame: ByteArray, timeoutMillis: Int) = synchronized(writeLock) {
+    private val writePolicy = NcmWritePolicy()
+
+    /** Reports "ncmOutReady" and "ncmFirstIn" once each, for start-up timing. */
+    @Volatile var onMilestone: ((String) -> Unit)? = null
+    private var reportedFirstIn = false
+    private var reportedOutReady = false
+
+    /** Writes that timed out before the phone opened its NCM data path. */
+    val probeDrops: Int get() = writePolicy.probeDrops
+
+    /**
+     * Wraps one Ethernet frame in one NTB16 block and writes it to bulk OUT. The timeout comes from
+     * [NcmWritePolicy]: short until the first successful write, longer afterwards. A frame that
+     * does not fit before the timeout is dropped.
+     */
+    fun send(frame: ByteArray) = synchronized(writeLock) {
         checkOpen()
-        require(timeoutMillis > 0) { "timeoutMillis must be positive" }
+        val timeoutMillis = writePolicy.timeoutMillis()
         val sequence = synchronized(stateLock) {
             checkOpenLocked()
             this.sequence.also { this.sequence = (this.sequence + 1) and 0xffff }
@@ -73,11 +90,17 @@ class NcmUsbBridge internal constructor(
         // Before StartCarPlaySession the phone keeps the NCM data path NAKed. Android reports the
         // resulting timeout as -1; it is not a detach and later packets must be allowed to retry.
         if (transferred <= 0) {
+            writePolicy.onResult(false)
             if (!loggedWriteTimeout) {
                 loggedWriteTimeout = true
                 Log.i(IphoneCarPlayConfiguration.TAG, "ncm bulk-out not ready; retaining bridge for retry")
             }
             return@synchronized
+        }
+        writePolicy.onResult(true)
+        if (!reportedOutReady) {
+            reportedOutReady = true
+            onMilestone?.let { runCatching { it("ncmOutReady") } }
         }
         if (transferred != block.size) {
             throw IphoneUsbException.DeviceUnavailable(
@@ -145,7 +168,7 @@ class NcmUsbBridge internal constructor(
 
     private fun drainStatus(endpoint: UsbEndpoint) {
         val buffer = ByteArray(endpoint.maxPacketSize.coerceAtLeast(64))
-        var loggedFirst = false
+        var notificationCount = 0
         while (statusRunning.get()) {
             // Short synchronous polls keep this thread out of JNI critical sections most of the time;
             // notifications are rare, small interrupt packets that are only logged.
@@ -162,14 +185,40 @@ class NcmUsbBridge internal constructor(
                 }
                 continue
             }
-            if (!loggedFirst) {
-                loggedFirst = true
-                Log.i(
-                    IphoneCarPlayConfiguration.TAG,
-                    "ncm status notification bytes=$transferred data=${buffer.copyOf(transferred).hex(32)}",
-                )
+            notificationCount++
+            val notification = NcmStatusNotification.parse(buffer, transferred)
+            Log.i(
+                IphoneCarPlayConfiguration.TAG,
+                "ncm status notification #$notificationCount bytes=$transferred " +
+                    "data=${buffer.copyOf(transferred).hex(32)} " +
+                    (notification?.describe() ?: "unparsed"),
+            )
+            notification?.networkConnected?.let { connected ->
+                runCatching { onNetworkConnection(connected) }
             }
         }
+    }
+
+    /**
+     * Sends CDC SET_ETHERNET_PACKET_FILTER to the NCM control interface. Experimental: some hosts
+     * send it after enabling the data path, and the phone may wait for it.
+     */
+    fun setEthernetPacketFilter(filter: Int, timeoutMillis: Int = 500): Int {
+        if (controlInterfaceId < 0) return -1
+        val result = connection.controlTransfer(
+            UsbConstants.USB_TYPE_CLASS or 0x01, // host-to-device, class, interface
+            CDC_SET_ETHERNET_PACKET_FILTER,
+            filter,
+            controlInterfaceId,
+            null,
+            0,
+            timeoutMillis,
+        )
+        Log.i(
+            IphoneCarPlayConfiguration.TAG,
+            "ncm SET_ETHERNET_PACKET_FILTER wValue=0x%04x wIndex=%d result=%d".format(filter, controlInterfaceId, result),
+        )
+        return result
     }
 
     private fun ByteArray.hex(limit: Int): String =
@@ -214,6 +263,10 @@ class NcmUsbBridge internal constructor(
         }
         frames.addLast(frame)
         queuedBytes += frame.size
+        if (!reportedFirstIn) {
+            reportedFirstIn = true
+            onMilestone?.let { runCatching { it("ncmFirstIn") } }
+        }
     }
 
     private fun pollFrame(): ByteArray {
@@ -324,6 +377,7 @@ class NcmUsbBridge internal constructor(
             connection: UsbDeviceConnection,
             function: NcmFunctionDiscovery.NcmFunction,
             onDiagnostic: (String) -> Unit = {},
+            onNetworkConnection: (Boolean) -> Unit = {},
         ): NcmUsbBridge {
             val claimed = ArrayList<UsbInterface>(2)
             try {
@@ -384,6 +438,8 @@ class NcmUsbBridge internal constructor(
                     claimed,
                     descriptorHostMac,
                     onDiagnostic,
+                    function.control.id,
+                    onNetworkConnection,
                 )
             } catch (error: Throwable) {
                 for (usbInterface in claimed.asReversed()) {
@@ -445,6 +501,7 @@ class NcmUsbBridge internal constructor(
         private fun ByteArray.macString(): String =
             joinToString(":") { byte -> "%02x".format(byte.toInt() and 0xff) }
 
+        private const val CDC_SET_ETHERNET_PACKET_FILTER = 0x43
         private const val USB_INTERFACE_DESCRIPTOR_TYPE = 0x04
         private const val USB_REQUEST_GET_DESCRIPTOR = 0x06
         private const val USB_STRING_DESCRIPTOR_TYPE = 0x03

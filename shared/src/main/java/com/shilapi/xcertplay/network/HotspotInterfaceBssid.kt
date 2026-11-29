@@ -51,6 +51,21 @@ internal object HotspotInterfaceBssid {
             "so its MAC cannot be derived"
     }
 
+    /**
+     * The six bytes of a "aa:bb:cc:dd:ee:ff" MAC for the 0x5703 AP hint, or null when [mac] is
+     * absent, malformed, all zero, or the 02:00:00:00:00:00 placeholder Android reports when it
+     * hides the real address.
+     */
+    fun toBytes(mac: String?): ByteArray? {
+        val parts = mac?.trim()?.split(':', '-') ?: return null
+        if (parts.size != 6 || parts.any { it.length != 2 }) return null
+        val bytes = ByteArray(6)
+        for (i in 0 until 6) bytes[i] = (parts[i].toIntOrNull(16) ?: return null).toByte()
+        if (bytes.all { it.toInt() == 0 }) return null
+        if (bytes[0].toInt() == 2 && (1..5).all { bytes[it].toInt() == 0 }) return null
+        return bytes
+    }
+
     fun fromAddresses(addresses: List<ByteArray>): String? =
         addresses.mapNotNull(::decode).distinct().singleOrNull()
 

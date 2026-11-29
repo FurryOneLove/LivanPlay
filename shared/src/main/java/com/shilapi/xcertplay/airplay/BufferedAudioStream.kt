@@ -28,6 +28,8 @@ internal class BufferedAudioStream(
     private val log: (String) -> Unit = {},
     private val nanoTime: () -> Long = System::nanoTime,
     private val expectedPeer: InetAddress = InetAddress.getLoopbackAddress(),
+    private val onInbound: () -> Unit = {},
+    private val onAccepted: (Socket) -> Unit = {},
 ) : Closeable {
     internal class Frame(val sequence: Int, val timestamp: Long, val rtp: ByteArray)
 
@@ -72,6 +74,7 @@ internal class BufferedAudioStream(
         try {
             val socket = acceptPeer() ?: return
             accepted = socket
+            onAccepted(socket)
             // One stream has one TCP sender. Release the listening socket after ownership is set.
             server.close()
             log("Buffered audio: connected")
@@ -81,6 +84,7 @@ internal class BufferedAudioStream(
             var windowStart = nanoTime()
             while (!closed.get()) {
                 val length = input.readUnsignedShort()
+                onInbound()
                 if (length < LENGTH_BYTES + RTP_HEADER + TAG_BYTES + NONCE_BYTES) {
                     log("Buffered audio: invalid frame length $length; closed")
                     close()

@@ -30,6 +30,7 @@ class AudioStream(
     private val key: ByteArray,
     private val streamType: Int = -1,
     private val onDiagnostic: (String) -> Unit = {},
+    private val onInbound: () -> Unit = {},
 ) : Closeable {
     interface Listener {
         fun onStarted(firstSample: Int) {}
@@ -95,6 +96,7 @@ class AudioStream(
                 } catch (_: Exception) {
                     if (closed.get()) return else continue
                 }
+                onInbound()
                 stats.received(
                     size = packet.length,
                     sequence = if (packet.length >= RTP_HEADER_LEN) {
@@ -176,6 +178,7 @@ class AudioStream(
         while (!closed.get()) {
             try {
                 socket.receive(DatagramPacket(buffer, buffer.size))
+                onInbound()
             } catch (_: Exception) {
                 if (closed.get()) return
             }

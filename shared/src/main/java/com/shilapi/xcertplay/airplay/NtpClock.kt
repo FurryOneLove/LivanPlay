@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * transmit stamps. The resulting offset and round-trip time steer a local monotonic clock onto
  * the phone's media-clock domain, which /feedback reports.
  */
-class NtpClock : Closeable {
+class NtpClock(private val onInbound: () -> Unit = {}) : Closeable {
     private val running = AtomicBoolean(false)
     private val socketLock = Any()
     private val clockLock = Any()
@@ -45,9 +45,14 @@ class NtpClock : Closeable {
         return bound.localPort
     }
 
+    /** True once we send timing requests, so the phone's replies are a 1 Hz heartbeat. */
+    @Volatile var heartbeat = false
+        private set
+
     fun start(peerAddress: InetAddress, port: Int) {
         require(port > 0) { "timing port must be positive" }
         peer = InetSocketAddress(peerAddress, port)
+        heartbeat = true
         sender = Thread(::runSender, "airplay-ntp-tx").apply { isDaemon = true; start() }
     }
 
@@ -105,6 +110,7 @@ class NtpClock : Closeable {
             } catch (_: Exception) {
                 if (running.get()) continue else return
             }
+            runCatching(onInbound)
             val message = packet.data.copyOf(packet.length)
             val address = packet.address
             if (message.size >= NTP_PACKET_BYTES && address != null) {

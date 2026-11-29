@@ -11,6 +11,12 @@ object WirelessStartupPolicy {
     const val STABLE_SESSION_MILLIS = 60_000L
 }
 
-enum class WirelessStartupFailure { HOTSPOT_NOT_READY, FIRST_TCP_TIMEOUT, HOTSPOT_CONFIGURATION }
+enum class WirelessStartupFailure {
+    HOTSPOT_NOT_READY, FIRST_TCP_TIMEOUT, HOTSPOT_CONFIGURATION,
 
-class WirelessStartupException(val reason: WirelessStartupFailure, message: String) : IOException(message)
+    /** The RFCOMM connect to the paired iPhone failed before any iAP2 traffic: it is away or its Bluetooth is off. */
+    IPHONE_UNREACHABLE,
+}
+
+class WirelessStartupException(val reason: WirelessStartupFailure, message: String?, cause: Throwable? = null) :
+    IOException(message, cause)

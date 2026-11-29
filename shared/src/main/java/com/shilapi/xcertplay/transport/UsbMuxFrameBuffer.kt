@@ -21,6 +21,42 @@ internal class UsbMuxFrameBuffer(private val diagnostic: (String) -> Unit = {}) 
         bytes += transfer
     }
 
+    /** Drops every buffered byte and the reply-padding state; returns how many bytes were dropped. */
+    fun discardAll(): Int {
+        val dropped = bytes.size
+        bytes = ByteArray(0)
+        optionalReplyPadding = null
+        return dropped
+    }
+
+    /**
+     * Drops everything before the first USBMUX VERSION reply (protocol 0, length 20, version 2).
+     * When none is buffered the whole buffer is discarded. Returns whether a reply was kept.
+     */
+    fun resyncToVersion(): Boolean {
+        val at = indexOfVersionReply()
+        if (at < 0) {
+            discardAll()
+            return false
+        }
+        bytes = bytes.copyOfRange(at, bytes.size)
+        optionalReplyPadding = null
+        return true
+    }
+
+    private fun indexOfVersionReply(): Int {
+        var i = 0
+        while (i + VERSION_PREFIX.size <= bytes.size) {
+            var match = true
+            for (j in VERSION_PREFIX.indices) {
+                if (bytes[i + j] != VERSION_PREFIX[j]) { match = false; break }
+            }
+            if (match) return i
+            i++
+        }
+        return -1
+    }
+
     fun takeFrame(): UsbMuxFrame? {
         if (bytes.size < HEADER_BYTES) return null
         var length = readU32(bytes, 4)
@@ -125,6 +161,7 @@ internal class UsbMuxFrameBuffer(private val diagnostic: (String) -> Unit = {}) 
         const val PROTOCOL_TCP = 6
         const val DIAGNOSTIC_TEXT_SUBTYPE = 4
         const val MAX_DIAGNOSTIC_PAYLOAD_BYTES = 1_024
+        val VERSION_PREFIX = byteArrayOf(0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 2)
         val CAPTURED_REPLY_MAGIC = 0xfaceface.toInt()
     }
 }

@@ -1,7 +1,9 @@
 package com.shilapi.xcertplay.airplay
 
+import android.os.SystemClock
 import android.util.Log
 import com.shilapi.xcertplay.mfi.MfiAuthenticator
+import com.shilapi.xcertplay.network.TcpLiveness
 import com.shilapi.xcertplay.transport.BlockingDuplexByteStream
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -73,6 +75,8 @@ class AirPlaySession(
     private val mfi: MfiAuthenticator?,
     private val listener: AirPlaySessionListener,
     private val media: AirPlayMediaHandler,
+    /** Hotspot/Wi-Fi session: peer loss is only visible through TCP tuning and inbound silence. */
+    private val wireless: Boolean = false,
 ) : Closeable {
     internal val pairSetup = PairSetup(identity, pairings)
     internal val pairVerify = PairVerify(identity, pairings)
@@ -97,7 +101,11 @@ class AirPlaySession(
     private var pendingNightMode: Boolean? = null
     private val firstTouchSendLogged = AtomicBoolean(false)
     private val touchSendFailureLogged = AtomicBoolean(false)
-    private val ntp = NtpClock()
+    private val ntp = NtpClock(onInbound = ::notePeerActivity)
+    private val silenceClock: () -> Long = SystemClock::elapsedRealtime
+    @Volatile private var silenceWatchdog: InboundSilenceWatchdog? = null
+    @Volatile private var silenceThread: Thread? = null
+    @Volatile private var lastInboundMs = 0L
     private var keepAliveSocket: DatagramSocket? = null
     private var keepAliveThread: Thread? = null
     private val eventWriteLock = Any()
@@ -130,6 +138,53 @@ class AirPlaySession(
 
     internal fun logTrace(message: String) = trace(message)
 
+    /** Any inbound byte or packet from the iPhone, on any AirPlay channel. */
+    internal fun notePeerActivity() {
+        // Wired sessions never arm the watchdog, so skip the clock read there.
+        val watchdog = silenceWatchdog ?: return
+        val now = silenceClock()
+        lastInboundMs = now
+        watchdog.onInbound(now)
+    }
+
+    /** Wireless only: tune an accepted AirPlay TCP socket so a vanished iPhone breaks it quickly. */
+    internal fun tuneStreamSocket(label: String, socket: Socket) {
+        if (wireless) TcpLiveness.configure(socket, label, ::debugLogQuiet)
+    }
+
+    private fun debugLogQuiet(message: String) = debugLog(message, false)
+
+    /**
+     * Wireless only. The RECORD request means the session is up. Replies to our 1 Hz timing requests
+     * are the heartbeat that keeps this quiet on a static screen, so 5 s is four missed replies. With
+     * no timing exchange only sparse control traffic is left, so the threshold doubles.
+     */
+    private fun startSilenceWatchdog() {
+        if (!wireless || closed.get()) return
+        val threshold = if (ntp.heartbeat) InboundSilenceWatchdog.HEARTBEAT_THRESHOLD_MS
+        else InboundSilenceWatchdog.NO_HEARTBEAT_THRESHOLD_MS
+        val watchdog = InboundSilenceWatchdog(threshold)
+        synchronized(this) {
+            if (silenceWatchdog != null) return
+            silenceWatchdog = watchdog
+        }
+        watchdog.markActive(silenceClock())
+        debugLog("airplay silence watchdog armed threshold=${threshold}ms heartbeat=${ntp.heartbeat}", false)
+        silenceThread = Thread({
+            try {
+                while (!closed.get()) {
+                    Thread.sleep(SILENCE_POLL_MS)
+                    val silentMs = watchdog.check(silenceClock()) ?: continue
+                    Log.w(TAG, "wireless session silent for ${silentMs}ms; ending")
+                    debugLog("wireless session silent for ${silentMs}ms; ending")
+                    close()
+                    return@Thread
+                }
+            } catch (_: InterruptedException) {
+            }
+        }, "airplay-silence").apply { isDaemon = true; start() }
+    }
+
     fun start() {
         Thread(::runControl, "airplay-control").apply {
             isDaemon = true
@@ -141,6 +196,9 @@ class AirPlaySession(
         if (!closed.compareAndSet(false, true)) return
         mainScreenToken = null
         clearClusterContent()
+        val thread = silenceThread
+        if (thread != null && thread !== Thread.currentThread()) thread.interrupt()
+        silenceThread = null
         safeClose(socket)
         try {
             media.onSessionClosed(this)
@@ -316,7 +374,7 @@ class AirPlaySession(
             "Content-Type: $PLIST_CONTENT_TYPE\r\n" +
             "Content-Length: ${body.size}\r\n" +
             "CSeq: $eventCseq\r\n\r\n"
-        trace("airplay event tx headers=$head bodyHex=${body.toHex()}")
+        if (AirPlayTrace.enabled) trace("airplay event tx headers=$head bodyHex=${body.toHex()}")
         return try {
             val bytes = cipher.encrypt(head.toByteArray(Charsets.US_ASCII) + body)
             val output = socket.getOutputStream()
@@ -433,7 +491,9 @@ class AirPlaySession(
         )
 
     private fun runControl() {
-        com.shilapi.xcertplay.network.TcpLiveness.configure(socket) { debugLog(it) }
+        // Wired (NCM/tun) keeps its previous, gentler tuning; wireless gets the fast one.
+        if (wireless) tuneStreamSocket("control", socket)
+        else TcpLiveness.configureWired(socket) { debugLog(it) }
         val input = BufferedInputStream(socket.getInputStream())
         val output = BufferedOutputStream(socket.getOutputStream())
         var accumulated = ByteArray(0)
@@ -446,6 +506,7 @@ class AirPlaySession(
                     closeReason = "peer EOF"
                     break
                 }
+                notePeerActivity()
                 var plaintext = buffer.copyOf(count)
                 val activeCipher = cipher
                 if (activeCipher != null) {
@@ -477,7 +538,7 @@ class AirPlaySession(
                         AirPlayControlDiagnostics.request(request.method, request.path, request.body.size),
                         false,
                     )
-                    trace(
+                    if (AirPlayTrace.enabled) trace(
                         "airplay control rx headers=${request.headers} " +
                             "bodyHex=${request.body.toHex()}",
                     )
@@ -500,7 +561,7 @@ class AirPlaySession(
                         false,
                     )
                     val wire = RtspMessage.buildResponse(request, response)
-                    trace("airplay control tx wireHex=${wire.toHex()}")
+                    if (AirPlayTrace.enabled) trace("airplay control tx wireHex=${wire.toHex()}")
                     output.write(cipher?.encrypt(wire) ?: wire)
                     if (cipher == null && pairVerify.controlKeys != null) {
                         val keys = pairVerify.controlKeys!!
@@ -524,6 +585,7 @@ class AirPlaySession(
         when (request.method) {
             "SETUP" -> return handleSetup(request)
             "RECORD" -> {
+                startSilenceWatchdog()
                 listener.onSessionActive(this)
                 return RtspMessage.Response(status = 200)
             }
@@ -640,7 +702,7 @@ class AirPlaySession(
             val responseStreams = handleStreams(streams)
             debugLog("airplay SETUP response streams=$responseStreams")
             val body = BplistCodec.encode(linkedMapOf("streams" to responseStreams))
-            trace("airplay SETUP response bplistHex=${body.toHex()}")
+            if (AirPlayTrace.enabled) trace("airplay SETUP response bplistHex=${body.toHex()}")
             return RtspMessage.Response(headers = mapOf("Content-Type" to PLIST_CONTENT_TYPE), body = body)
         }
 
@@ -765,7 +827,7 @@ class AirPlaySession(
             "airplay TEARDOWN types=${types ?: "all"} activeBefore=$activeStreams " +
                 "body=${request.body.size} bytes payload=$decodedBody",
         )
-        trace("airplay TEARDOWN raw${request.body.size}Hex=${request.body.toHex()}")
+        if (AirPlayTrace.enabled) trace("airplay TEARDOWN raw${request.body.size}Hex=${request.body.toHex()}")
 
         // Restore wheel input before releasing media resources, which may take time to close.
         if (types == null || STREAM_TYPE_MAIN_SCREEN in types) mainScreenToken = null
@@ -803,6 +865,7 @@ class AirPlaySession(
         while (!closed.get()) {
             try {
                 socket.receive(DatagramPacket(buffer, buffer.size))
+                notePeerActivity()
             } catch (_: Exception) {
                 if (closed.get()) return
             }
@@ -840,6 +903,7 @@ class AirPlaySession(
             // Avoid Nagle coalescing on this interactive event connection: small HID/event writes
             // need not wait for earlier unacknowledged data.
             socket.tcpNoDelay = true
+            tuneStreamSocket("event", socket)
             debugLog("airplay event connection accepted from ${socket.remoteSocketAddress} noDelay=${socket.tcpNoDelay}")
             eventSocket = socket
             val shared = pairVerify.shared
@@ -887,6 +951,7 @@ class AirPlaySession(
             while (!closed.get()) {
                 val count = input.read(buffer)
                 if (count < 0) break
+                notePeerActivity()
                 val cipher = eventCipher ?: break
                 encrypted += buffer.copyOf(count)
                 val decrypted = try {
@@ -905,11 +970,11 @@ class AirPlaySession(
                         "airplay event rx ${message.method} ${message.path} cseq=${message.headers["cseq"] ?: "-"} body=${message.body.size}",
                     )
                     val response = RtspMessage.buildResponse(message, RtspMessage.Response(status = 200))
-                    trace(
+                    if (AirPlayTrace.enabled) trace(
                         "airplay event rx headers=${message.headers} " +
                             "bodyHex=${message.body.toHex()}",
                     )
-                    trace("airplay event tx wireHex=${response.toHex()}")
+                    if (AirPlayTrace.enabled) trace("airplay event tx wireHex=${response.toHex()}")
                     synchronized(eventWriteLock) {
                         output.write(cipher.encrypt(response))
                         output.flush()
@@ -953,6 +1018,7 @@ class AirPlaySession(
         const val ZOOM_DIRECTION_IN = 0
         const val ZOOM_DIRECTION_OUT = 1
         const val EVENT_READY_POLL_MILLIS = 25L
+        const val SILENCE_POLL_MS = 500L
         const val NANOS_PER_MILLISECOND = 1_000_000L
     }
 }

@@ -27,6 +27,8 @@ class WirelessHotspotInfo(
     val hostAddresses: List<InetAddress> = listOfNotNull(hostAddress),
     /** Wi-Fi AP hint for 0x5703; independent of the receiver's AirPlay identity in [bssid]. */
     val accessPointBssid: ByteArray? = null,
+    /** Where [frequencyMHz] was read from ("ap", "connection", "scan", "probe", "radio"), for start-up timing. */
+    val frequencySource: String? = null,
 ) {
     override fun toString(): String =
         "WirelessHotspotInfo(backend=${backend.label}, ssid='$ssid', " +

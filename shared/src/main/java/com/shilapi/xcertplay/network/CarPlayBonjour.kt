@@ -278,6 +278,8 @@ class CarPlayBonjour(
                     requireNotNull(localAdvertisedAddress) {
                         "Interface mDNS requires a local advertised address"
                     }
+                    // A late goodbye (TTL 0) of a previous instance must not wipe this registration.
+                    awaitPreviousClosers()
                     // A JmDNS instance joins only its address family's multicast group.
                     for (address in advertisedAddresses) {
                         val dns = JmDNS.create(address, "carplay-${config.deviceId.replace(":", "")}")
@@ -353,8 +355,64 @@ class CarPlayBonjour(
             workerToJoin?.interrupt()
             if (multicastLock.isHeld) multicastLock.release()
         }
-        dnsToClose.forEach { dns -> runCatching { dns.close() } }
+        closeJmdnsBounded(dnsToClose)
         workerToJoin?.let(::joinWorker)
+    }
+
+    /**
+     * JmDNS.close() sends its goodbye packets quickly but then waits for its own cancel tasks, about
+     * 4 s on the head unit, and the controller restart waits for this. The goodbyes go out first, so
+     * give them [DNS_CLOSE_WAIT_MILLIS] and let the closer thread finish the rest; every instance is
+     * still closed, JmDNS bounds its own wait.
+     */
+    private fun closeJmdnsBounded(instances: List<JmDNS>) {
+        if (instances.isEmpty()) return
+        val done = java.util.concurrent.CountDownLatch(instances.size)
+        instances.forEach { dns ->
+            lateinit var closer: Thread
+            closer = Thread({
+                try {
+                    runCatching { dns.close() }
+                } finally {
+                    runningClosers.remove(closer)
+                    done.countDown()
+                }
+            }, "carplay-bonjour-close").apply { isDaemon = true }
+            runningClosers.add(closer)
+            closer.start()
+        }
+        try {
+            done.await(DNS_CLOSE_WAIT_MILLIS, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    /**
+     * JmDNS sends its goodbyes (TTL 0) about 3 times, 1 s apart, for roughly 4 s after close() starts.
+     * Registering the same names meanwhile lets a late goodbye drop the new record on the iPhone, so
+     * wait for the closers still running, at most [DNS_GOODBYE_WAIT_MILLIS] in total.
+     */
+    private fun awaitPreviousClosers() {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DNS_GOODBYE_WAIT_MILLIS)
+        val startedAt = System.nanoTime()
+        var waited = false
+        for (closer in runningClosers.toList()) {
+            if (!closer.isAlive) continue
+            val leftMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+            if (leftMillis <= 0) break
+            waited = true
+            try {
+                closer.join(leftMillis)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
+        }
+        if (waited) {
+            val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+            if (ms > 0) Log.i(TAG, "waited ${ms}ms for the previous mDNS goodbye before registering")
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -647,6 +705,11 @@ class CarPlayBonjour(
         const val AIRPLAY_SERVICE_TYPE = "_airplay._tcp"
         const val CARPLAY_CONTROL_SERVICE_TYPE = "_carplay-ctrl._tcp"
         const val WORKER_POLL_MILLIS = 500L
+        const val DNS_CLOSE_WAIT_MILLIS = 500L
+        const val DNS_GOODBYE_WAIT_MILLIS = 4_000L
+
+        /** Process-wide: a new instance can outlive the one whose closers are still running. */
+        val runningClosers = java.util.concurrent.ConcurrentLinkedQueue<Thread>()
         const val RESOLVE_ATTEMPTS = 3
         const val RESOLVE_TIMEOUT_MILLIS = 10_000L
         const val RESOLVE_RETRY_DELAY_MILLIS = 250L

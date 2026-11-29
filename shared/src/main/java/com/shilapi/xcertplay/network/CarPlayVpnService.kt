@@ -234,6 +234,9 @@ class CarPlayVpnService : VpnService() {
                         return
                     }
                     val internalPeer = isInternalAirPlayPeer(socket.inetAddress, socket.localAddress)
+                    // Only the hotspot/Wi-Fi attachment carries a listener identity; the NCM/VPN
+                    // path (attach) leaves it null and keeps its sockets untouched.
+                    val wireless = current.listenerIdentity != null && !internalPeer
                     current.listenerIdentity?.let { owner ->
                         current.listener.onTcpAccepted(AirPlayTcpAccepted(
                             owner, internalPeer, acceptedAtNanos,
@@ -271,6 +274,7 @@ class CarPlayVpnService : VpnService() {
                             }
                         },
                         media = current.media,
+                        wireless = wireless,
                     ).also(::addSession)
                 }
                 session.start()

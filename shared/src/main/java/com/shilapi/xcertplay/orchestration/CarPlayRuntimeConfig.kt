@@ -68,6 +68,20 @@ class CarPlayRuntimeConfig(
     val wifiP2pPreferredChannel: Int = WifiP2pChannels.AUTO,
     val existingWifiSsid: String = "",
     val existingWifiPassphrase: String = "",
+    /** Switch the car hotspot on for a manual-hotspot wireless start even when the saved auto-enable choice is off. */
+    val ensureCarHotspot: Boolean = false,
+    /**
+     * Lab-only: capture the iPhone syslog relay during the first two minutes. Honoured only in a
+     * debuggable build; the relay streams continuously and its allocations stall USB transfers.
+     */
+    val capturePhoneSyslog: Boolean = false,
+    /**
+     * Experiment: send CDC SET_ETHERNET_PACKET_FILTER (0x000F) on the NCM control interface right
+     * after CarPlayStartSession (0x4301). Off by default; the phone may not need it.
+     */
+    val ncmPacketFilterAfterStartSession: Boolean = false,
+    /** The filter bitmap that experiment sends: 0x000F (all) or 0x000E (no promiscuous bit). */
+    val ncmPacketFilterValue: Int = NcmPacketFilterSetting.ALL,
 ) {
     init {
         require(iphoneDevices.all { it.vendorId == APPLE_VENDOR_ID }) {

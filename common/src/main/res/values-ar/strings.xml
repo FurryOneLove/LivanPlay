@@ -50,13 +50,9 @@
     <string name="basis_widest_width">أقصى عرض</string>
     <string name="basis_longest_height">أقصى ارتفاع</string>
     <string name="preview_carplay_physical_size">الحجم الفيزيائي لـ CarPlay:\u0020</string>
-    <string name="preview_driving_side">جانب القيادة:\u0020</string>
     <string name="preview_fullscreen">ملء الشاشة:\u0020</string>
     <string name="preview_video_transport">نقل الفيديو:\u0020</string>
-    <string name="preview_location_reporting">إرسال الموقع:\u0020</string>
     <string name="preview_audio_channel_mapping">تعيين قنوات الصوت:\u0020</string>
-    <string name="driving_side_right">يمين</string>
-    <string name="driving_side_left">يسار</string>
     <string name="enabled_value">مُفعّل</string>
     <string name="disabled_value">مُعطّل</string>
     <string name="mapping_aaos_buses">ناقلات AAOS</string>
@@ -172,7 +168,6 @@
     <string name="done">تم</string>
     <string name="drag_to_move_pinch_to_zoom">اسحب للتحريك، وقرّب للتكبير</string>
     <string name="draw_outside_safe_area">الرسم خارج المنطقة الآمنة</string>
-    <string name="driving_side">جانب القيادة</string>
     <string name="efficient_video">فيديو كفؤ</string>
     <string name="enable_the_car_s_bluetooth_and_pair_your_iphone_first">فعّل بلوتوث السيارة واقترن بـ iPhone أولاً.</string>
     <string name="error">خطأ</string>
@@ -211,11 +206,9 @@
     <string name="keep_bluetooth_and_wi_fi_on_your_iphone_pair_with_the_car">أبقِ البلوتوث وواي فاي مُفعّلين على iPhone. اقرن الهاتف مع بلوتوث السيارة، ثم اختر iPhone هنا. اسمح بـ«الأجهزة القريبة» عند الطلب.</string>
     <string name="keep_your_iphone_nearby_with_bluetooth_and_wi_fi_on_allow">أبقِ iPhone قريبًا مع تشغيل البلوتوث وواي فاي.\nاسمح بـ CarPlay إن طلب iPhone ذلك.</string>
     <string name="later">لاحقاً</string>
-    <string name="left_hand_drive">قيادة يسارى</string>
     <string name="linux_device_path_for_example_dev_i2c_1">مسار جهاز Linux، على سبيل المثال /dev/i2c-1.</string>
     <string name="loading_image">جارٍ تحميل الصورة</string>
     <string name="local_offline">محلي دون اتصال</string>
-    <string name="location">الموقع</string>
     <string name="longest_height">أقصى ارتفاع</string>
     <string name="looking_for_your_paired_iphone">جارٍ البحث عن iPhone المقترن…</string>
     <string name="made_possible_by_open_source">ممكن بفضل المصدر المفتوح</string>
@@ -253,7 +246,6 @@
     <string name="permissions_and_connection_help">الأذونات ومساعدة الاتصال</string>
     <string name="physical_length">الطول الفيزيائي</string>
     <string name="physical_size_basis">أساس الحجم الفيزيائي</string>
-    <string name="place_carplay_s_controls_closer_to_the_driver">ضع أزرار CarPlay أقرب إلى السائق.</string>
     <string name="plug_your_iphone_into_a_usb_data_port_allow_carplay_when_y">صِل iPhone بمنفذ بيانات USB.\nاسمح بـ CarPlay إن طلب iPhone ذلك.</string>
     <string name="prefer_a_cable">تفضّل الكابل؟</string>
     <string name="preparing_mfi_authentication">جارٍ تجهيز مصادقة MFi</string>
@@ -266,11 +258,10 @@
     <string name="remote_server_address_is_required">عنوان الخادم البعيد مطلوب</string>
     <string name="remote_server_address_must_start_with_http_or_https">يجب أن يبدأ عنوان الخادم البعيد بـ http:// أو https://</string>
     <string name="remote_token_contains_u_0000">الرمز البعيد يحتوي على U+0000</string>
-    <string name="report_android_location_to_the_iphone">إرسال موقع Android إلى iPhone</string>
-    <string name="report_location_to_iphone">إرسال الموقع إلى iPhone</string>
     <string name="report_saved_open_it_from_your_file_manager_to_share_it">تم حفظ التقرير. افتحه من مدير الملفات لمشاركته.</string>
     <string name="reports_save_to_downloads_diplay">تُحفظ التقارير في Downloads/LivanPlay.\u0020</string>
     <string name="requesting_iphone_usb_permission">جارٍ طلب إذن USB لـ iPhone</string>
+    <string name="status_unlock_iphone">افتح قفل iPhone</string>
     <string name="requesting_mfi_usb_permission">جارٍ طلب إذن USB لـ MFi</string>
     <string name="reset">إعادة ضبط</string>
     <string name="reset_and_connect">إعادة ضبط واتصال</string>
@@ -279,7 +270,6 @@
     <string name="resolution">الدقة</string>
     <string name="return_from_car_settings_to_diplay_then_connect_accept_the">عد من إعدادات السيارة إلى LivanPlay ثم اتصل. اقبل مطالبة CarPlay على iPhone. لا يلزم باقة إنترنت للسيارة؛ يعتمد توفر البيانات الجوالة على إعدادات شبكة هاتفك.</string>
     <string name="review_app_permissions">مراجعة أذونات التطبيق</string>
-    <string name="right_hand_drive">قيادة يمنى</string>
     <string name="running">قيد التشغيل</string>
     <string name="s_1000_ms_most_stable">1000 مللي ثانية · الأكثر استقراراً</string>
     <string name="s_1_choose_your_connection">1 · اختر اتصالك</string>
@@ -306,7 +296,6 @@
     <string name="saving_report">جارٍ حفظ التقرير…</string>
     <string name="security">الأمان</string>
     <string name="selecting_carplay_configuration">جارٍ اختيار إعدادات CarPlay</string>
-    <string name="sends_precise_android_location_as_carplay_gps_data_when_th">يرسل موقع Android الدقيق كبيانات GPS لـ CarPlay عند طلب iPhone.</string>
     <string name="server_address">عنوان الخادم</string>
     <string name="set">تعيين</string>
     <string name="set_up_once_your_details_stay_saved_for_the_next_drive_cha">اضبط مرة واحدة. تبقى بياناتك محفوظة للرحلة القادمة. تُطبق التغييرات في اتصالك التالي.</string>
@@ -402,7 +391,6 @@
     <string name="hotspot_control_unsupported">النظام لا يدعم تشغيل نقطة الاتصال تلقائيًا. افتح إعدادات السيارة لتشغيلها.</string>
     <string name="hotspot_control_timeout">انتهت مهلة انتظار تشغيل نقطة الاتصال. افتح إعدادات السيارة لتشغيلها.</string>
     <string name="hotspot_control_failed">تعذر تشغيل نقطة الاتصال. افتح إعدادات السيارة لتشغيلها.</string>
-    <string name="location_reporting_reconnects">يؤدي تغيير هذا الإعداد إلى إعادة اتصال جلسة CarPlay النشطة.</string>
     <string name="diagnostic_report_saved_in_app">تم حفظ التقرير بشكل خاص داخل LivanPlay لعدم توفر موقع حفظ عام. يمكنك مشاركته أو عرضه هنا. لا يتم إرسال شيء تلقائياً.</string>
     <string name="diagnostic_report_saved_to_path">تم حفظ التقرير في:\n%1$s\n\nيمكنك أيضاً مشاركته أو عرضه هنا. لا يتم إرسال شيء تلقائياً.</string>
     <string name="view_diagnostic_report">عرض التقرير</string>
@@ -490,5 +478,5 @@
     <string name="setup_badge_adb">يتطلب ADB عبر الشبكة</string>
     <string name="setup_done_title">أنت جاهز</string>
     <string name="setup_done_description">اتصل بـ iPhone الآن. يمكنك فتح هذا الدليل مرة أخرى من الإعدادات.</string>
-    <string name="ihu_hotspot_hint">يجب أن يتطابق الاسم وكلمة المرور مع نقطة اتصال الوحدة نفسها (الإعدادات ← الشبكة ← نقطة الاتصال). يجب أن تعمل على نطاق 5 GHz.</string>
+    <string name="ihu_hotspot_hint">يجب أن يتطابق الاسم وكلمة المرور مع نقطة اتصال الوحدة نفسها (الإعدادات ← الشبكة ← نقطة الاتصال). يجب أن تعمل على نطاق 5 GHz. الحفظ هنا لا يغيّر نقطة اتصال الوحدة.</string>
 </resources>

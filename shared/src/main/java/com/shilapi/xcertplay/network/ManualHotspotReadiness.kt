@@ -67,6 +67,8 @@ internal class ManualHotspotReadiness(
     private val pause: (Long) -> Unit,
     private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000 },
     private val log: (String) -> Unit = {},
+    /** One sample is enough when the hotspot was already running before this start. */
+    private val stableSamples: Int = WirelessStartupPolicy.STABLE_SAMPLES,
 ) {
     fun await(timeoutMillis: Long): HotspotSelection {
         val deadline = nowMillis() + timeoutMillis
@@ -81,7 +83,7 @@ internal class ManualHotspotReadiness(
             if (cancelled()) throw InterruptedIOException("Hotspot readiness cancelled")
             stable = if (selected != null && previous?.sameAddress(selected) == true) stable + 1 else 1
             previous = selected
-            if (selected != null && stable >= WirelessStartupPolicy.STABLE_SAMPLES && nowMillis() < deadline) {
+            if (selected != null && stable >= stableSamples && nowMillis() < deadline) {
                 log("hotspot interface confirmed iface=${selected.name} index=${selected.index} atMs=${nowMillis()}")
                 return selected
             }

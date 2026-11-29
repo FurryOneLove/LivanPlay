@@ -30,3 +30,23 @@ class WirelessStartupRetryBudgetTest {
         assertEquals(0, budget.retries)
     }
 }
+
+class WirelessStartupRetryStepTest {
+    @Test fun headUnitBudgetAllowsExactlyOneRetry() {
+        val budget = WirelessStartupRetryBudget.forPlatform(ecarxIhu = true)
+        assertEquals(2_000L, budget.nextDelayMillis())
+        assertNull(budget.nextDelayMillis())
+        assertEquals(5, List(5) { WirelessStartupRetryBudget.forPlatform(false).nextDelayMillis() }.filterNotNull().size)
+    }
+
+    @Test fun retryStepDependsOnTheFailure() {
+        val tcp = com.shilapi.xcertplay.network.WirelessStartupFailure.FIRST_TCP_TIMEOUT
+        val notReady = com.shilapi.xcertplay.network.WirelessStartupFailure.HOTSPOT_NOT_READY
+        assertEquals(StartupRetryStep.REREAD_CREDENTIALS, startupRetryStep(tcp, true, false, true))
+        assertEquals(StartupRetryStep.RESTART_OWN_HOTSPOT, startupRetryStep(notReady, true, true, true))
+        assertEquals(StartupRetryStep.NONE, startupRetryStep(notReady, true, false, true))
+        assertEquals(StartupRetryStep.NONE, startupRetryStep(tcp, false, true, true))
+        assertEquals(StartupRetryStep.NONE, startupRetryStep(null, true, true, true))
+        assertEquals(StartupRetryStep.NONE, startupRetryStep(tcp, true, false, false))
+    }
+}

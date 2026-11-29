@@ -20,6 +20,8 @@ class VideoSettingsChannel(
     private val readKey: ByteArray,
     private val writeKey: ByteArray,
     private val log: (String) -> Unit,
+    private val onInbound: () -> Unit = {},
+    private val onAccepted: (Socket) -> Unit = {},
 ) : Closeable {
     private val closed = AtomicBoolean(false)
     private var server: ServerSocket? = null
@@ -40,6 +42,7 @@ class VideoSettingsChannel(
     private fun accept(bound: ServerSocket) {
         try {
             val accepted = bound.accept()
+            onAccepted(accepted)
             socket = accepted
             log("video settings channel connected")
             run(accepted)
@@ -59,6 +62,7 @@ class VideoSettingsChannel(
         while (!closed.get()) {
             val read = input.read(buffer)
             if (read < 0) return
+            onInbound()
             ciphertext += buffer.copyOf(read)
             var offset = 0
             while (ciphertext.size - offset >= 2) {

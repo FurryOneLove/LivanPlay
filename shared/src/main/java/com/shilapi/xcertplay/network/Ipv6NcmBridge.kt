@@ -61,7 +61,7 @@ class Ipv6NcmBridge(
     }
 
     private fun runNcmToTun() {
-        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
+        if (com.shilapi.xcertplay.platform.VehiclePlatform.isEcarxIhu) runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
         val output = FileOutputStream(tun.fileDescriptor)
         try {
             while (running.get()) {
@@ -131,7 +131,8 @@ class Ipv6NcmBridge(
                     )
                 }
                 val frame = EthernetIpv6Codec.build(hostMac, mac, ipv6)
-                ncm.send(frame, WRITE_TIMEOUT_MILLIS)
+                // Timeout and drop-on-NAK are decided by the bridge's NcmWritePolicy.
+                ncm.send(frame)
             }
         } catch (error: IOException) {
             if (running.get()) onError(error)
@@ -174,7 +175,6 @@ class Ipv6NcmBridge(
     private companion object {
         const val TAG = "xcertplay-usb"
         const val READ_TIMEOUT_MILLIS = 1_000L
-        const val WRITE_TIMEOUT_MILLIS = 2_000
         const val TUN_READ_BYTES = 4_096
         const val ZERO_READ_BACKOFF_NANOS = 1_000_000L
         const val JOIN_TIMEOUT_MILLIS = 2_000L

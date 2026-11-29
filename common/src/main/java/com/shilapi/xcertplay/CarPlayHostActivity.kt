@@ -59,6 +59,21 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.shilapi.xcertplay.airplay.CarPlayMediaButton
+import com.shilapi.xcertplay.platform.VehiclePlatform
+import com.shilapi.xcertplay.privileged.Grant
+import com.shilapi.xcertplay.connect.PrefsHotspotCredentialStore
+import com.shilapi.xcertplay.connect.TransportArbiter
+import com.shilapi.xcertplay.connect.WirelessReadiness
+import com.shilapi.xcertplay.network.CarHotspotStatus
+import com.shilapi.xcertplay.network.CarHotspotTethering
+import com.shilapi.xcertplay.privileged.HelperClient
+import com.shilapi.xcertplay.privileged.ApStatus
+import com.shilapi.xcertplay.privileged.ApStatusReader
+import com.shilapi.xcertplay.privileged.HotspotCredentialSync
+import com.shilapi.xcertplay.privileged.HotspotOwnership
+import com.shilapi.xcertplay.privileged.PrivilegedAccess
+import com.shilapi.xcertplay.privileged.WifiDumpReader
+import com.shilapi.xcertplay.privileged.PrivilegedGrants
 import com.shilapi.xcertplay.airplay.AirPlayConfig
 import com.shilapi.xcertplay.airplay.AirPlayDisplaySettings
 import com.shilapi.xcertplay.airplay.AirPlayPhysicalSizeBasis
@@ -70,6 +85,12 @@ import com.shilapi.xcertplay.airplay.AirPlayIdentity
 import com.shilapi.xcertplay.airplay.AirPlayIcon
 import com.shilapi.xcertplay.airplay.AirPlaySafeArea
 import com.shilapi.xcertplay.airplay.AirPlaySession
+import com.shilapi.xcertplay.airplay.AirPlayTrace
+import com.shilapi.xcertplay.connect.BluetoothLinkProbe
+import com.shilapi.xcertplay.ui.LivanButtons
+import com.shilapi.xcertplay.ui.SettingButton
+import com.shilapi.xcertplay.connect.IphoneWaitPolicy
+import com.shilapi.xcertplay.orchestration.wirelessIphoneAddresses
 import com.shilapi.xcertplay.airplay.AirPlaySessionListener
 import com.shilapi.xcertplay.airplay.CarPlayMediaEngine
 import com.shilapi.xcertplay.airplay.SafeAreaRect
@@ -88,7 +109,9 @@ import com.shilapi.xcertplay.orchestration.CarPlayTransport
 import com.shilapi.xcertplay.orchestration.ManualHotspotBand
 import com.shilapi.xcertplay.orchestration.ManualHotspotSecurity
 import com.shilapi.xcertplay.orchestration.MfiTarget
+import com.shilapi.xcertplay.orchestration.NcmPacketFilterSetting
 import com.shilapi.xcertplay.orchestration.WirelessHotspotMode
+import com.shilapi.xcertplay.orchestration.hasBondedIphone
 import com.shilapi.xcertplay.orchestration.isManualHotspotChannelCompatible
 import com.shilapi.xcertplay.settings.ConnectionSettingsSection
 import com.shilapi.xcertplay.settings.DisplaySettingsSection
@@ -127,8 +150,17 @@ class CarPlayHostActivity : ComponentActivity() {
     private val siriKey = WheelSiriKey()
     private val siriKeyPresses = WheelKeyPresses()
     private val legacySiriPresses = mutableSetOf<Triple<Int, Int, Int>>()
-    private val startupRetryBudget = WirelessStartupRetryBudget()
+    private val startupRetryBudget = WirelessStartupRetryBudget.forPlatform(VehiclePlatform.isEcarxIhu)
+    private val transportArbiter = TransportArbiter()
+    private val iphoneWait = IphoneWaitPolicy()
+    private var wirelessSessionWasActive = false
+    private var iphoneWaitReceiverRegistered = false
+    private val iphoneWaitPollTask = Runnable { pollIphoneWait() }
+    private var lastStatus: CarPlayStatus? = null
+    private var usbTransportReceiverRegistered = false
+    private val detachCheck = Runnable { checkAfterCableRemoved() }
     private var startupRetryStopped = false
+    private var detachRechecks = 0
     private var startupRetryButton: View? = null
     private var startupFailureGeneration = -1
     private lateinit var airPlayIdentity: AirPlayIdentity
@@ -139,7 +171,12 @@ class CarPlayHostActivity : ComponentActivity() {
     }
 
     // CH341 USB\VID_1A86&PID_5512&REV_0304 is the deployment-supplied bridge identity.
-    private fun createRuntimeConfig(): CarPlayRuntimeConfig = CarPlayRuntimeConfig(
+    private fun createRuntimeConfig(): CarPlayRuntimeConfig {
+        val ncmFilter = if (VehiclePlatform.isEcarxIhu) NcmPacketFilterSetting.read() else null
+        return buildRuntimeConfig(ncmFilter)
+    }
+
+    private fun buildRuntimeConfig(ncmFilter: Int?): CarPlayRuntimeConfig = CarPlayRuntimeConfig(
         mfiTarget = mfiTarget,
         ch341Devices = if (mfiTarget == MfiTarget.USB_CH341) {
             listOf(UsbDeviceId(0x1a86, 0x5512))
@@ -180,6 +217,9 @@ class CarPlayHostActivity : ComponentActivity() {
         existingWifiSsid = existingWifiSsid,
         existingWifiPassphrase = existingWifiPassphrase,
         locationReportingEnabled = locationReportingEnabled,
+        ensureCarHotspot = VehiclePlatform.isEcarxIhu,
+        ncmPacketFilterAfterStartSession = ncmFilter != null,
+        ncmPacketFilterValue = ncmFilter ?: NcmPacketFilterSetting.ALL,
     )
 
     private val vpnConsent =
@@ -219,24 +259,6 @@ class CarPlayHostActivity : ComponentActivity() {
             locationPermissionAvailable = hasFineLocationPermission()
             if (locationPermissionAvailable) {
                 appendLog("Location permission granted")
-            } else if (locationReportingEnabled) {
-                locationReportingEnabled = false
-                if (!menuOpen) {
-                    AirPlayPersistence.saveLocationReportingEnabled(
-                        this@CarPlayHostActivity,
-                        false,
-                    )
-                }
-                locationReportingSwitch?.isChecked = false
-                val approximateOnly =
-                    grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-                appendLog(
-                    if (approximateOnly) {
-                        "Precise location permission denied; location reporting disabled"
-                    } else {
-                        "Location permission denied; location reporting disabled"
-                    },
-                )
             }
             updateResolutionMenu()
             if (!menuOpen) requestStartupPrerequisites()
@@ -291,7 +313,6 @@ class CarPlayHostActivity : ComponentActivity() {
     private var remoteMfiServerInput: EditText? = null
     private var remoteMfiTokenInput: EditText? = null
     private var settingsBaseline: SettingsBaseline? = null
-    private var locationReportingSwitch: Switch? = null
     private var statusView: TextView? = null
     private var statusScrollView: ScrollView? = null
     private var stageStatusView: TextView? = null
@@ -344,7 +365,8 @@ class CarPlayHostActivity : ComponentActivity() {
     private var physicalSizeBasis = AirPlayDisplaySettings.DEFAULT_PHYSICAL_SIZE_BASIS
     private var maximumDetectedWidthPixels = 0
     private var maximumDetectedHeightPixels = 0
-    private var rightHandDrive = false
+    /** The steering wheel is on the left. */
+    private val rightHandDrive = false
     private var carPlayDock = CarPlayDock.AUTOMATIC
     /** The view areas the next session declares (see createAirPlayConfig). */
     private var pendingViewAreas: CarPlayViewAreas? = null
@@ -353,10 +375,13 @@ class CarPlayHostActivity : ComponentActivity() {
     private var hideTopBar = true
     private var hideBottomBar = true
     private var safeAreaDrawOutside = true
-    private var locationReportingEnabled = false
+    /** Location is no longer sent to the iPhone. */
+    private val locationReportingEnabled = false
     private var locationPermissionAvailable = false
     private var microphoneAvailable = false
     private var microphonePermissionResolved = false
+    private var wirelessPrivilegedTried = false
+    private var locationPrivilegedTried = false
     private var wirelessEnabled = false
     private var mfiTarget = MfiTarget.LOCAL
     private var mfiI2cPath = AirPlayPersistence.DEFAULT_MFI_I2C_PATH
@@ -561,6 +586,11 @@ class CarPlayHostActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        HotspotOwnership.attach(applicationContext)
+        AirPlayTrace.enabled = HostSettingsMenuPolicy.isDebuggable(this) ||
+            (VehiclePlatform.isEcarxIhu && NcmPacketFilterSetting.readProperty(AirPlayTrace.PROPERTY)?.trim() == "1")
+        // A fresh launch is the driver starting; a recreated screen keeps what "Disconnect" decided.
+        if (savedInstanceState == null) transportArbiter.userStarted()
         NavigationWidgetUpdater.attach(applicationContext)
         languagePreferenceAtCreate = AppLocale.preference(this)
         if (isIphoneUsbAttachment(intent)) {
@@ -607,6 +637,7 @@ class CarPlayHostActivity : ComponentActivity() {
             "Host started; MFI target=${mfiTargetLabel(mfiTarget)}; " +
                 "transport=${if (wirelessEnabled) "wireless" else "wired"}",
         )
+        registerUsbTransportReceiver()
         val reusedBackgroundSession = adoptBackgroundSession()
         microphoneAvailable =
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -615,9 +646,41 @@ class CarPlayHostActivity : ComponentActivity() {
             updateDebugOverlays()
         } else if (microphonePermissionResolved) {
             requestStartupPrerequisites()
+        } else if (VehiclePlatform.isEcarxIhu) {
+            // The head unit's helper grants it silently; the system dialog is the last resort.
+            grantThroughPrivilegedHelper(listOf(Grant.MICROPHONE)) {
+                microphoneAvailable =
+                    checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                if (microphoneAvailable) {
+                    microphonePermissionResolved = true
+                    appendLog("Microphone permission granted")
+                    requestStartupPrerequisites()
+                } else {
+                    microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
         } else {
             microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
         }
+    }
+
+    /**
+     * IHU only: grants [grants] over root or local ADB on a worker thread, never raising the Magisk or
+     * "Allow debugging?" dialogs (mayPrompt = false), then runs [then] on the UI thread.
+     */
+    private fun grantThroughPrivilegedHelper(grants: List<Grant>, then: () -> Unit) {
+        Thread({
+            val wanted = (grants + Grant.DUMP).distinct()
+            val outcome = runCatching { PrivilegedGrants(applicationContext).ensure(wanted, mayPrompt = false) }
+                .getOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                appendLog(
+                    "Privileged grants: via=${outcome?.via ?: "none"} missing=${outcome?.missing ?: grants}",
+                )
+                then()
+            }
+        }, "privileged-grants").start()
     }
 
     private fun loadPersistedSettings() {
@@ -658,7 +721,6 @@ class CarPlayHostActivity : ComponentActivity() {
             maximumDetectedWidthPixels = width
             maximumDetectedHeightPixels = height
         }
-        rightHandDrive = AirPlayPersistence.loadRightHandDrive(this)
         hideTopBar = AirPlayPersistence.loadHideTopBar(this)
         hideBottomBar = AirPlayPersistence.loadHideBottomBar(this)
         safeAreaDrawOutside = AirPlayPersistence.loadSafeAreaDrawOutside(this)
@@ -679,7 +741,6 @@ class CarPlayHostActivity : ComponentActivity() {
         mfiI2cPath = AirPlayPersistence.loadMfiI2cPath(this)
         remoteMfiServer = AirPlayPersistence.loadRemoteMfiServer(this)
         remoteMfiToken = AirPlayPersistence.loadRemoteMfiToken(this)
-        locationReportingEnabled = AirPlayPersistence.loadLocationReportingEnabled(this)
         wirelessHotspotMode = AirPlayPersistence.loadWirelessHotspotMode(this)
         existingWifiSsid = AirPlayPersistence.loadExistingWifiSsid(this)
         existingWifiPassphrase = AirPlayPersistence.loadExistingWifiPassphrase(this)
@@ -691,20 +752,116 @@ class CarPlayHostActivity : ComponentActivity() {
     }
 
     private fun requestStartupPrerequisites() {
-        if (locationReportingEnabled && !locationPermissionAvailable) {
-            requestLocationPermission()
-            return
-        }
         if (wirelessEnabled) {
-            requestWirelessPermissions()
+            if (VehiclePlatform.isEcarxIhu && wirelessHotspotMode == WirelessHotspotMode.MANUAL) {
+                syncHotspotCredentials("start") { requestWirelessPermissions() }
+            } else {
+                requestWirelessPermissions()
+            }
         } else {
             requestVpnConsent()
+        }
+    }
+
+    private fun createHotspotSync(): HotspotCredentialSync {
+        val access = PrivilegedAccess(applicationContext)
+        return HotspotCredentialSync(
+            store = PrefsHotspotCredentialStore(applicationContext),
+            root = access::acquireRoot,
+            helper = HelperClient(applicationInfo.sourceDir, filesDir),
+            softApDump = { WifiDumpReader.softAp() },
+            apEnabled = { CarHotspotStatus.isEnabled(applicationContext) },
+            log = { Log.i(TAG, it) },
+        )
+    }
+
+    private val apStatusCache = object {
+        var at = 0L
+        var key: String? = null
+        var value: ApStatus? = null
+    }
+
+    /**
+     * Live state of the car hotspot: from the vendor hostapd with root (frequency, BSSID, clients), else from the
+     * wifi dump (clients only on this firmware). Cached for two seconds so the frequency and BSSID probes of one
+     * start cost a single helper run. Never prompts.
+     */
+    private fun readApStatus(iface: String?): ApStatus? {
+        synchronized(apStatusCache) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (apStatusCache.key == iface && now - apStatusCache.at < 2_000L) return apStatusCache.value
+        }
+        val access = PrivilegedAccess(applicationContext)
+        val ssid = AirPlayPersistence.loadManualHotspotSsid(this).takeIf { it.isNotEmpty() }
+        val status = ApStatusReader(
+            root = access::acquireRoot,
+            helper = HelperClient(applicationInfo.sourceDir, filesDir),
+            dump = { WifiDumpReader.softAp(it) },
+            log = { Log.i(TAG, it) },
+        ).read(iface, ssid)
+        synchronized(apStatusCache) {
+            apStatusCache.at = android.os.SystemClock.elapsedRealtime()
+            apStatusCache.key = iface
+            apStatusCache.value = status
+        }
+        return status
+    }
+
+    /**
+     * IHU only, silent: re-reads the car hotspot's SSID and password (root only) into the saved
+     * settings and (the 2.4 to 5 GHz move is disabled). Runs [then] on the UI thread.
+     */
+    private fun syncHotspotCredentials(reason: String, then: () -> Unit) {
+        Thread({
+            val outcome = runCatching { createHotspotSync().sync(mayPrompt = false) }.getOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                manualHotspotSsid = AirPlayPersistence.loadManualHotspotSsid(this)
+                manualHotspotPassphrase = AirPlayPersistence.loadManualHotspotPassphrase(this)
+                manualHotspotBand = AirPlayPersistence.loadManualHotspotBand(this)
+                manualHotspotChannel = AirPlayPersistence.loadManualHotspotChannel(this)
+                manualHotspotSecurity = AirPlayPersistence.loadManualHotspotSecurity(this)
+                appendLog("Hotspot credentials ($reason): $outcome")
+                then()
+            }
+        }, "hotspot-credential-sync").start()
+    }
+
+    /** The one silent step before the single retry of a failed wireless start on the head unit. */
+    private fun prepareStartupRetry(failure: WirelessStartupFailure?, then: () -> Unit) {
+        val step = startupRetryStep(failure, VehiclePlatform.isEcarxIhu, HotspotOwnership.owned,
+            wirelessHotspotMode == WirelessHotspotMode.MANUAL)
+        val generation = restartGeneration
+        when (step) {
+            StartupRetryStep.NONE -> then()
+            StartupRetryStep.REREAD_CREDENTIALS -> syncHotspotCredentials("retry") {
+                if (generation == restartGeneration && !shuttingDown.get()) then()
+            }
+            StartupRetryStep.RESTART_OWN_HOTSPOT -> Thread({
+                runCatching { HotspotOwnership.restartIfOwned(applicationContext) { Log.i(TAG, it) } }
+                runOnUiThread { if (generation == restartGeneration && !shuttingDown.get()) then() }
+            }, "hotspot-restart").start()
         }
     }
 
     private fun requestLocationPermission() {
         if (locationPermissionAvailable || awaitingLocationPermission) return
         awaitingLocationPermission = true
+        if (VehiclePlatform.isEcarxIhu && !locationPrivilegedTried) {
+            locationPrivilegedTried = true
+            // The head unit's helper grants location silently; the system dialog is the last resort.
+            grantThroughPrivilegedHelper(listOf(Grant.LOCATION)) {
+                awaitingLocationPermission = false
+                if (hasFineLocationPermission()) {
+                    locationPermissionAvailable = true
+                    appendLog("Location permission granted")
+                    if (!menuOpen) requestStartupPrerequisites()
+                } else {
+                    requestLocationPermission()
+                }
+            }
+            return
+        }
         locationPermission.launch(
             arrayOf(
                 Manifest.permission.ACCESS_FINE_LOCATION,
@@ -739,7 +896,11 @@ class CarPlayHostActivity : ComponentActivity() {
         val needsAdb = getString(R.string.vpn_consent_needs_adb, VpnConsentViaAdb.command(packageName))
         setStatus(needsAdb)
         Thread({
-            val granted = VpnConsentViaAdb.grant(applicationContext)
+            // Silent path first (an already open root session, then an already trusted ADB key); the ADB approval dialog is the fallback.
+            // The VPN right alone decides; DUMP is a bonus and must not send us to the "Allow debugging?" dialog.
+            val granted = runCatching {
+                Grant.VPN !in PrivilegedGrants(applicationContext).ensure(listOf(Grant.VPN, Grant.DUMP), mayPrompt = false).missing
+            }.getOrDefault(false) || VpnConsentViaAdb.grant(applicationContext)
             runOnUiThread {
                 awaitingVpnConsent = false
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -759,6 +920,11 @@ class CarPlayHostActivity : ComponentActivity() {
             wirelessPermissionsReady = true
             updateHotspotStatusBlock()
             maybeStartCarPlay()
+            return
+        }
+        if (VehiclePlatform.isEcarxIhu && !wirelessPrivilegedTried) {
+            wirelessPrivilegedTried = true
+            grantThroughPrivilegedHelper(listOf(Grant.LOCATION)) { requestWirelessPermissions() }
             return
         }
         wirelessPermissionsReady = false
@@ -794,11 +960,14 @@ class CarPlayHostActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (isIphoneUsbAttachment(intent)) {
+            transportArbiter.userStarted()
+            mainHandler.removeCallbacks(detachCheck)
             if (wirelessEnabled) {
                 if (menuOpen) cancelSettingsEdits()
                 AirPlayPersistence.saveWirelessEnabled(this, false)
                 wirelessEnabled = false
                 wirelessPermissionsReady = true
+                clearStartupRetryStop()
                 if (controller != null) {
                     restartCarPlay("switching to USB")
                 }
@@ -807,6 +976,150 @@ class CarPlayHostActivity : ComponentActivity() {
                 requestStartupPrerequisites()
             }
         }
+    }
+
+    private fun currentTransport(): TransportArbiter.Transport? = when {
+        shuttingDown.get() -> null
+        wirelessEnabled -> TransportArbiter.Transport.WIRELESS
+        else -> TransportArbiter.Transport.WIRED
+    }
+
+    private fun isReenumerating(): Boolean =
+        lastStatus == CarPlayStatus.WaitingForReenumeration || lastStatus == CarPlayStatus.SelectingConfiguration
+
+    private val usbTransportReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val device = androidx.core.content.IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+            val iphone = device?.vendorId == IphoneUsbMatcher.APPLE_VENDOR_ID
+            when (intent.action) {
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                    if (iphone) mainHandler.removeCallbacks(detachCheck)
+                    if (transportArbiter.onAttached(iphone, currentTransport()) == TransportArbiter.Action.SWITCH_TO_WIRED) {
+                        switchTransport(toWireless = false, reason = "iPhone cable attached; switching to USB")
+                    }
+                }
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    if (transportArbiter.onDetached(iphone, currentTransport()) ==
+                        TransportArbiter.Action.SCHEDULE_DETACH_CHECK
+                    ) {
+                        // Always scheduled, also during a re-enumeration: a real unplug there must not be lost.
+                        detachRechecks = 0
+                        mainHandler.removeCallbacks(detachCheck)
+                        mainHandler.postDelayed(detachCheck, TransportArbiter.DETACH_DELAY_MILLIS)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun registerUsbTransportReceiver() {
+        if (!VehiclePlatform.isEcarxIhu || usbTransportReceiverRegistered) return
+        val filter = android.content.IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        }
+        registerReceiver(usbTransportReceiver, filter)
+        usbTransportReceiverRegistered = true
+    }
+
+    private fun unregisterUsbTransportReceiver() {
+        mainHandler.removeCallbacks(detachCheck)
+        if (!usbTransportReceiverRegistered) return
+        usbTransportReceiverRegistered = false
+        runCatching { unregisterReceiver(usbTransportReceiver) }
+    }
+
+    /** Five seconds after a cable was pulled: with no iPhone on the bus, continue over Bluetooth and the hotspot. */
+    private fun checkAfterCableRemoved() {
+        val iphoneOnBus = getSystemService(UsbManager::class.java)?.deviceList?.values
+            ?.any { it.vendorId == IphoneUsbMatcher.APPLE_VENDOR_ID } == true
+        val action = transportArbiter.afterDetachDelay(iphoneOnBus, currentTransport(), isReenumerating(), wirelessPossible())
+        when (action) {
+            TransportArbiter.Action.SWITCH_TO_WIRELESS ->
+                switchTransport(toWireless = true, reason = "iPhone cable removed; switching to wireless")
+            TransportArbiter.Action.RECHECK_LATER -> if (detachRechecks++ < TransportArbiter.MAX_RECHECKS) {
+                mainHandler.removeCallbacks(detachCheck)
+                mainHandler.postDelayed(detachCheck, TransportArbiter.DETACH_DELAY_MILLIS)
+            }
+            else -> Unit
+        }
+    }
+
+    /** A phone to connect to: the chosen one, or a bonded device that may be an iPhone. */
+    private fun hasPairedPhone(): Boolean = runCatching {
+        !DiPlayPreferences.phoneAddress(this).isNullOrBlank() ||
+            hasBondedIphone(
+                getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.bondedDevices.orEmpty(),
+                VehiclePlatform.isEcarxIhu,
+            )
+    }.getOrDefault(false)
+
+    /** The saved hotspot data of the selected mode builds a valid runtime configuration. */
+    private fun wirelessConfigured(): Boolean = WirelessReadiness.configured(
+        wirelessHotspotMode,
+        AirPlayPersistence.loadManualHotspotSsid(this), AirPlayPersistence.loadManualHotspotPassphrase(this),
+        AirPlayPersistence.loadExistingWifiSsid(this), AirPlayPersistence.loadExistingWifiPassphrase(this),
+    )
+
+    private fun wirelessPossible(): Boolean = WirelessReadiness.possible(hasPairedPhone(), wirelessConfigured())
+
+    /** A transport change is a new start: an earlier "retries exhausted" must not block it. */
+    private fun clearStartupRetryStop() {
+        wirelessSessionWasActive = false
+        cancelIphoneWait(reset = true)
+        startupRetryBudget.manualRetry()
+        startupRetryStopped = false
+        reconnectAttempts = 0
+        startupRetryButton?.visibility = View.GONE
+    }
+
+    private var hotspotRelease: Runnable? = null
+
+    /**
+     * A cable session needs no hotspot. Minutes into it, switch off the one this app switched on, but only
+     * while nobody is connected to it (a phone may be using it for internet); otherwise look again later.
+     */
+    private fun scheduleHotspotRelease(session: AirPlaySession) {
+        cancelHotspotRelease()
+        lateinit var task: Runnable
+        task = Runnable {
+            if (shuttingDown.get() || wirelessEnabled || activeAirPlaySession !== session || !HotspotOwnership.owned) {
+                if (hotspotRelease === task) hotspotRelease = null
+            } else {
+                Thread({
+                    val released = runCatching {
+                        HotspotOwnership.releaseIfIdle(applicationContext, { readApStatus("ap0")?.clients }) { Log.i(TAG, it) }
+                    }.getOrDefault(false)
+                    runOnUiThread {
+                        if (hotspotRelease !== task) return@runOnUiThread
+                        if (released) hotspotRelease = null else mainHandler.postDelayed(task, HOTSPOT_RELEASE_DELAY_MILLIS)
+                    }
+                }, "hotspot-release").start()
+            }
+        }
+        hotspotRelease = task
+        mainHandler.postDelayed(task, HOTSPOT_RELEASE_DELAY_MILLIS)
+    }
+
+    private fun cancelHotspotRelease() {
+        hotspotRelease?.let(mainHandler::removeCallbacks)
+        hotspotRelease = null
+    }
+
+    /** Changes the transport of this host and restarts CarPlay on it. Never asks the driver anything. */
+    private fun switchTransport(toWireless: Boolean, reason: String) {
+        if (shuttingDown.get()) return
+        if (menuOpen) cancelSettingsEdits()
+        appendLog(reason)
+        AirPlayPersistence.saveWirelessEnabled(this, toWireless)
+        wirelessEnabled = toWireless
+        // Wireless waits for the credential sync and the permission step in requestStartupPrerequisites.
+        wirelessPermissionsReady = !toWireless
+        clearStartupRetryStop()
+        // A USB attach intent would make restartCarPlay switch back to the cable.
+        if (toWireless) setIntent(Intent(this, CarPlayHostActivity::class.java))
+        if (controller != null) restartCarPlay(reason)
+        requestStartupPrerequisites()
     }
 
     private fun isIphoneUsbAttachment(intent: Intent): Boolean {
@@ -867,15 +1180,12 @@ class CarPlayHostActivity : ComponentActivity() {
         // resumed, not recreated: refresh what that screen can change before it is used again.
         if (!menuOpen) loadConnectionSettings()
         locationPermissionAvailable = hasFineLocationPermission()
-        if (locationReportingEnabled && !locationPermissionAvailable && !menuOpen) {
-            requestLocationPermission()
-        }
         wirelessPermissionsReady = !wirelessEnabled || hasRequiredWirelessPermissions()
         advancedAudioChannelMapping =
             advancedAudioChannelMappingSupported &&
                 AirPlayPersistence.loadAdvancedAudioChannelMapping(this)
         if (!menuOpen) gestureFingerCount = AirPlayPersistence.loadSettingsGestureFingers(this)
-        settingsGestureHint?.text = getString(R.string.open_diplay_settings_hint, gestureFingerCount)
+        settingsGestureHint?.text = settingsHintText()
         var systemBarsChanged = false
         if (!menuOpen) {
             val savedHideTopBar = AirPlayPersistence.loadHideTopBar(this)
@@ -1007,6 +1317,8 @@ class CarPlayHostActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        unregisterUsbTransportReceiver()
+        cancelIphoneWait(reset = true)
         EcarxCameraState.unsubscribe(cameraListener)
         mainHandler.removeCallbacks(returnFromCamera)
         cameraPolicy.reset()
@@ -1082,21 +1394,21 @@ class CarPlayHostActivity : ComponentActivity() {
             gravity = Gravity.CENTER
         }
         panel.addView(instructions)
-        val recovery = Button(this).apply {
+        val startPalette = DiPlayPalette.of(darkMode)
+        val recovery = SettingButton(this, startPalette.secondaryText, startPalette.accent).apply {
             text = getString(R.string.reset_carplay_wi_fi)
-            isAllCaps = false
             visibility = View.GONE
             setOnClickListener { showDiPlayHome("wireless-recovery") }
             wifiRecoveryButton = this
         }
         panel.addView(recovery, LinearLayout.LayoutParams(dp(300), dp(64)).apply { bottomMargin = dp(12) })
-        val retry = Button(this).apply {
+        val retry = SettingButton(this, startPalette.secondaryText, startPalette.accent).apply {
             text = getString(R.string.retry_carplay_connection)
-            isAllCaps = false
             visibility = View.GONE
             setOnClickListener {
                 if (!CarPlayBackgroundSession.isOwner(this@CarPlayHostActivity) ||
                     shuttingDown.get() || menuOpen || handshakeResetInProgress) return@setOnClickListener
+                cancelIphoneWait(reset = true)
                 startupRetryBudget.manualRetry()
                 startupRetryStopped = false
                 reconnectAttempts = 0
@@ -1106,15 +1418,15 @@ class CarPlayHostActivity : ComponentActivity() {
             startupRetryButton = this
         }
         panel.addView(retry, LinearLayout.LayoutParams(dp(300), dp(64)).apply { bottomMargin = dp(12) })
-        val back = Button(this).apply {
+        val back = SettingButton(this, startPalette.secondaryText, startPalette.accent).apply {
             text = getString(R.string.back_to_diplay)
-            isAllCaps = false
             setOnClickListener { showDiPlayHome() }
         }
         panel.addView(back, LinearLayout.LayoutParams(dp(300), dp(64)))
         val gestureHint = TextView(this).apply {
-            text = getString(R.string.open_diplay_settings_hint, gestureFingerCount)
+            text = settingsHintText()
             gravity = Gravity.CENTER
+            if (!settingsMenuEnabled) visibility = View.GONE
         }
         panel.addView(gestureHint)
         paintWaitingScreen = {
@@ -1125,11 +1437,9 @@ class CarPlayHostActivity : ComponentActivity() {
             instructions.setTextColor(colors.secondary)
             gestureHint.setTextColor(colors.secondary)
             val buttonPalette = DiPlayPalette.of(darkMode)
-            back.setTextColor(buttonPalette.onAccent)
-            back.background = GradientDrawable().apply {
-                setColor(buttonPalette.accent)
-                cornerRadius = dp(20).toFloat()
-            }
+            LivanButtons.style(retry, buttonPalette, primary = true)
+            LivanButtons.style(recovery, buttonPalette, primary = false)
+            LivanButtons.style(back, buttonPalette, primary = false)
         }
         paintWaitingScreen()
         viewport.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
@@ -1188,8 +1498,10 @@ class CarPlayHostActivity : ComponentActivity() {
             insets
         }
         ViewCompat.requestApplyInsets(viewport)
-        settingsMenu = buildSettingsMenu().apply { visibility = View.GONE }
-        root.addView(settingsMenu, FrameLayout.LayoutParams(-1, -1))
+        if (settingsMenuEnabled) {
+            settingsMenu = buildSettingsMenu().apply { visibility = View.GONE }
+            root.addView(settingsMenu, FrameLayout.LayoutParams(-1, -1))
+        }
         safeAreaEditor = buildSafeAreaEditor().apply { visibility = View.GONE }
         root.addView(safeAreaEditor, FrameLayout.LayoutParams(-1, -1))
         videoView = video
@@ -1451,20 +1763,6 @@ class CarPlayHostActivity : ComponentActivity() {
             ).apply { topMargin = dp(12) },
         )
 
-        content.addView(
-            settingsCategoryHeader(getString(R.string.settings_navigation)),
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(36) },
-        )
-        content.addView(
-            buildLocationReportingSection(),
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(12) },
-        )
 
         if (advancedAudioChannelMappingSupported) {
             content.addView(
@@ -1510,13 +1808,6 @@ class CarPlayHostActivity : ComponentActivity() {
         )
         content.addView(
             buildAirPlayIconSection(),
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(26) },
-        )
-        content.addView(
-            buildDrivingSideSection(),
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1842,7 +2133,6 @@ class CarPlayHostActivity : ComponentActivity() {
         AirPlayPersistence.saveManualHotspotBand(this, manualHotspotBand)
         AirPlayPersistence.saveManualHotspotChannel(this, manualHotspotChannel)
         AirPlayPersistence.saveManualHotspotSecurity(this, manualHotspotSecurity)
-        AirPlayPersistence.saveLocationReportingEnabled(this, locationReportingEnabled)
         AirPlayPersistence.saveAutoStartOnBoot(this, autoStartOnBoot)
         AirPlayPersistence.saveAdvancedAudioChannelMapping(this, advancedAudioChannelMapping)
         AirPlayPersistence.saveDisplayScaleTenths(this, displayScaleTenths)
@@ -1856,7 +2146,6 @@ class CarPlayHostActivity : ComponentActivity() {
         AirPlayPersistence.saveModel(this, model)
         AirPlayPersistence.saveOemLabel(this, oemLabel)
         AirPlayPersistence.saveDebugLogsEnabled(this, debugLogsEnabled)
-        AirPlayPersistence.saveRightHandDrive(this, rightHandDrive)
         CarPlayDock.save(this, carPlayDock)
         AirPlayPersistence.saveHideTopBar(this, hideTopBar)
         AirPlayPersistence.saveHideBottomBar(this, hideBottomBar)
@@ -2112,66 +2401,6 @@ class CarPlayHostActivity : ComponentActivity() {
     private fun settingsCategoryHeader(title: String): TextView =
         SettingsWidgets.createCategoryHeader(this, title, settingsOverlayTheme)
 
-    private fun buildLocationReportingSection(): View =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val row = LinearLayout(this@CarPlayHostActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            row.addView(
-                menuText(getString(R.string.report_location_to_iphone), 20f, MENU_SECONDARY),
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-            )
-            val switch = Switch(this@CarPlayHostActivity).apply {
-                isChecked = locationReportingEnabled
-                contentDescription = getString(R.string.report_android_location_to_the_iphone)
-                SettingsWidgets.applyLargeSwitchStyle(this, MENU_ACCENT, MENU_SECONDARY, MENU_ACCENT_TRACK, MENU_TRACK_OFF)
-                setOnCheckedChangeListener { _, checked ->
-                    onLocationReportingChanged(checked)
-                }
-            }
-            locationReportingSwitch = switch
-            row.addView(
-                switch,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-            addView(
-                row,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-            addView(
-                menuText(
-                    getString(R.string.sends_precise_android_location_as_carplay_gps_data_when_th),
-                    14f,
-                    MENU_SECONDARY,
-                ),
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = dp(6) },
-            )
-        }
-
-    private fun onLocationReportingChanged(checked: Boolean) {
-        if (locationReportingEnabled == checked) return
-        locationReportingEnabled = checked
-        appendLog(
-            "Location reporting ${if (locationReportingEnabled) "enabled" else "disabled"}; " +
-                "applies when settings close",
-        )
-        updateResolutionMenu()
-        if (locationReportingEnabled && !locationPermissionAvailable) {
-            requestLocationPermission()
-        }
-    }
-
     private fun buildDebugLogsSection(): View =
         settingsSwitchRow(
             label = getString(R.string.debug_logs),
@@ -2395,48 +2624,6 @@ class CarPlayHostActivity : ComponentActivity() {
             ).apply { topMargin = dp(8) },
         )
         section.addView(menuText(getString(R.string.carplay_dock_hint), 16f, MENU_SECONDARY))
-        return section
-    }
-
-    private fun buildDrivingSideSection(): View {
-        val section = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        section.addView(
-            menuText(getString(R.string.driving_side), 20f, MENU_SECONDARY),
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ),
-        )
-        val group = RadioGroup(this).apply {
-            orientation = RadioGroup.HORIZONTAL
-        }
-        val left = RadioButton(this).apply {
-            id = View.generateViewId()
-            text = getString(R.string.left_hand_drive)
-            setTextColor(MENU_PRIMARY)
-            isChecked = !rightHandDrive
-        }
-        val right = RadioButton(this).apply {
-            id = View.generateViewId()
-            text = getString(R.string.right_hand_drive)
-            setTextColor(MENU_PRIMARY)
-            isChecked = rightHandDrive
-        }
-        group.addView(left)
-        group.addView(right)
-        group.setOnCheckedChangeListener { _, checkedId ->
-            rightHandDrive = checkedId == right.id
-            updateResolutionMenu()
-        }
-        section.addView(
-            group,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(8) },
-        )
         return section
     }
 
@@ -3064,12 +3251,8 @@ class CarPlayHostActivity : ComponentActivity() {
                     .append(physical.widthMm).append(" x ")
                     .append(physical.heightMm).append(" mm\n")
             }
-            append(getString(R.string.preview_driving_side)).append(if (rightHandDrive) getString(R.string.driving_side_right) else getString(R.string.driving_side_left)).append('\n')
             append(getString(R.string.preview_fullscreen)).append(fullscreen).append('\n')
             append(getString(R.string.preview_video_transport)).append(transport).append('\n')
-            append(getString(R.string.preview_location_reporting))
-                .append(if (locationReportingEnabled) getString(R.string.enabled_value) else getString(R.string.disabled_value))
-                .append('\n')
             if (advancedAudioChannelMappingSupported) {
                 append(getString(R.string.preview_audio_channel_mapping))
                     .append(if (advancedAudioChannelMapping) getString(R.string.mapping_aaos_buses) else getString(R.string.mapping_mobile_compatible))
@@ -3539,6 +3722,7 @@ class CarPlayHostActivity : ComponentActivity() {
                         return@runOnUiThread
                     }
                     activeAirPlaySession = session
+                    if (wirelessEnabled) wirelessSessionWasActive = true
                     CarPlayBackgroundSession.active = true
                     reconnectAttempts = 0
                     logThemeState(ThemeModeDiagnostics.Source.SESSION_ACTIVE, resources.configuration)
@@ -3552,6 +3736,7 @@ class CarPlayHostActivity : ComponentActivity() {
                 runOnUiThread {
                     if (controllerGeneration != restartGeneration || activeAirPlaySession !== session || shuttingDown.get()) return@runOnUiThread
                     if (!startupRetryBudget.firstFrame(session, android.os.SystemClock.elapsedRealtime())) return@runOnUiThread
+                    if (VehiclePlatform.isEcarxIhu && !wirelessEnabled) scheduleHotspotRelease(session)
                     mainHandler.postDelayed({
                         if (controllerGeneration == restartGeneration && activeAirPlaySession === session &&
                             !shuttingDown.get() && CarPlayBackgroundSession.isOwner(this@CarPlayHostActivity) &&
@@ -3626,11 +3811,17 @@ class CarPlayHostActivity : ComponentActivity() {
         controllerGeneration: Int,
     ): (CarPlayStatus) -> Unit = report@{ status ->
         if (controllerGeneration != restartGeneration) return@report
+        lastStatus = status
         if (menuOpen) {
             if (status is CarPlayStatus.Failed) failurePendingAfterMenu = status
             return@report
         }
         updateHotspotStatus(status)
+        if (status === CarPlayStatus.RunningWireless || status === CarPlayStatus.WirelessActive ||
+            status === CarPlayStatus.WirelessActiveFallback || status === CarPlayStatus.RunningControl
+        ) {
+            iphoneWait.onRfcommConnected()
+        }
         val description = status.describe()
         setConnectionStage(description)
         when (status) {
@@ -3676,6 +3867,7 @@ class CarPlayHostActivity : ComponentActivity() {
         }
         CarPlayBackgroundSession.store(snapshot.controller, snapshot.sink, snapshot.width, snapshot.height,
             this, snapshot.display) { completion ->
+            transportArbiter.userStopped()
             runOnUiThread {
                 shutdown(false, "DiPlay disconnect", completion)
                 finish()
@@ -3724,7 +3916,17 @@ class CarPlayHostActivity : ComponentActivity() {
         if (CarPlayBackgroundSession.hasSession() && !CarPlayBackgroundSession.isOwner(this)) return
         if (shuttingDown.get() || menuOpen || handshakeResetInProgress || controller != null) return
         val controllerGeneration = restartGeneration
-        val config = createRuntimeConfig()
+        val config = runCatching { createRuntimeConfig() }.getOrElse { error ->
+            appendLog("Cannot build the CarPlay configuration: ${error.message}")
+            setStatus(
+                if (wirelessEnabled && wirelessHotspotMode == WirelessHotspotMode.MANUAL) {
+                    getString(R.string.hotspot_ssid_is_required)
+                } else {
+                    error.message ?: error.javaClass.simpleName
+                },
+            )
+            return
+        }
         val effectiveSize = if (isMultiWindowActive() && !AirPlayPersistence.loadAdaptPipResolution(this) &&
             maximumDetectedWidthPixels >= size.width && maximumDetectedHeightPixels >= size.height &&
             (maximumDetectedWidthPixels > size.width || maximumDetectedHeightPixels > size.height)) {
@@ -3782,6 +3984,16 @@ class CarPlayHostActivity : ComponentActivity() {
             savePairRecord = { record -> AirPlayPersistence.saveLockdownRecord(this, record) },
             clearPairRecord = { AirPlayPersistence.clearLockdownRecord(this) },
             locationProvider = locationProvider,
+            channelProbe = if (VehiclePlatform.isEcarxIhu) {
+                { iface -> readApStatus(iface)?.frequencyMhz }
+            } else {
+                null
+            },
+            bssidProbe = if (VehiclePlatform.isEcarxIhu) {
+                { iface -> readApStatus(iface)?.bssid }
+            } else {
+                null
+            },
         )
         controller = next
         resetSidePanel() // a new session starts without the side panel
@@ -3794,6 +4006,7 @@ class CarPlayHostActivity : ComponentActivity() {
         sessionDisplay = display
         videoView?.let { updateVideoLayout(it.width, it.height) }
         CarPlayBackgroundSession.store(next, renderer, size.width, size.height, this, display) { completion ->
+            transportArbiter.userStopped()
             runOnUiThread {
                 shutdown(terminateProcess = false, reason = "DiPlay disconnect", completion = completion)
                 finish()
@@ -4079,10 +4292,8 @@ class CarPlayHostActivity : ComponentActivity() {
         }
         val size = activeDisplaySize ?: return
         val transportReady = if (wirelessEnabled) wirelessPermissionsReady else vpnReady
-        val locationReady = !locationReportingEnabled || locationPermissionAvailable
         if (
             !transportReady ||
-            !locationReady ||
             !microphonePermissionResolved ||
             shuttingDown.get() ||
             menuOpen ||
@@ -4095,11 +4306,30 @@ class CarPlayHostActivity : ComponentActivity() {
         startCarPlay(size)
     }
 
-    private fun reconnectAfterLoss(reason: String, startupFailure: WirelessStartupFailure? = null) {
+    private fun reconnectAfterLoss(reason: String, failure: WirelessStartupFailure? = null) {
         if (!CarPlayBackgroundSession.isOwner(this)) return
         if (menuOpen) recoveryPendingAfterMenu = true
         if (shuttingDown.get() || menuOpen || handshakeResetInProgress || startupRetryStopped) return
         if (reconnectScheduled) return
+        // Waiting for the iPhone: no timed restarts; the Bluetooth events and the poll wake us.
+        if (iphoneWait.waiting) return
+        var startupFailure = failure
+        if (VehiclePlatform.isEcarxIhu) {
+            val kind = if (failure == WirelessStartupFailure.IPHONE_UNREACHABLE) IphoneWaitPolicy.Failure.IPHONE_UNREACHABLE
+                else IphoneWaitPolicy.Failure.OTHER
+            val enter = iphoneWait.onFailure(kind, android.os.SystemClock.elapsedRealtime()) == IphoneWaitPolicy.Action.ENTER_WAIT
+            if (wirelessEnabled && wirelessSessionWasActive) {
+                // The phone left an active session: the first retry runs as usual, and one unreachable result sends us to waiting.
+                wirelessSessionWasActive = false
+                iphoneWait.onSessionEnded()
+            }
+            if (enter) {
+                enterIphoneWait(reason)
+                return
+            }
+        }
+        // A first "iPhone unreachable" is an ordinary timed retry, not a hotspot startup failure.
+        if (startupFailure == WirelessStartupFailure.IPHONE_UNREACHABLE) startupFailure = null
         val startupDelay = if (startupFailure != null && startupFailure != WirelessStartupFailure.HOTSPOT_CONFIGURATION)
             startupRetryBudget.nextDelayMillis() else null
         if (startupFailure != null && startupDelay == null) {
@@ -4133,10 +4363,93 @@ class CarPlayHostActivity : ComponentActivity() {
                 ) {
                     return@postDelayed
                 }
-                restartCarPlay("Reconnecting after $reason")
+                prepareStartupRetry(startupFailure) { restartCarPlay("Reconnecting after $reason") }
             },
             delayMillis,
         )
+    }
+
+    private val iphoneWaitReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val device = androidx.core.content.IntentCompat.getParcelableExtra(
+                intent, android.bluetooth.BluetoothDevice.EXTRA_DEVICE, android.bluetooth.BluetoothDevice::class.java)
+            val connected = intent.action == android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED ||
+                intent.getIntExtra(android.bluetooth.BluetoothProfile.EXTRA_STATE, -1) == android.bluetooth.BluetoothProfile.STATE_CONNECTED
+            if (!connected) return
+            applyIphoneWaitAction(iphoneWait.onDeviceConnected(device?.address, iphoneWaitTargets()), "Bluetooth ${intent.action}")
+        }
+    }
+
+    /** The iPhone the controller will target: the chosen one, else the bonded wireless iPhone candidates. */
+    private fun iphoneWaitTargets(): Set<String> {
+        DiPlayPreferences.phoneAddress(this)?.takeIf { it.isNotBlank() }?.let { return setOf(it.uppercase()) }
+        val bonded = runCatching { bluetoothAdapterOrNull()?.bondedDevices }.getOrNull().orEmpty()
+        return wirelessIphoneAddresses(bonded, VehiclePlatform.isEcarxIhu)
+    }
+
+    private fun bluetoothAdapterOrNull() = getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
+
+    private fun enterIphoneWait(reason: String) {
+        appendLog("$reason; iPhone unreachable ${iphoneWait.consecutiveUnreachable} times, waiting for it instead of retrying")
+        setConnectionStage(getString(R.string.waiting_for_iphone_wake))
+        startupRetryButton?.visibility = View.VISIBLE
+        // Give the hotspot back (only if the app switched it on) so the head unit's Wi-Fi works again.
+        Thread({
+            runCatching { HotspotOwnership.releaseIfOwnedAsync(applicationContext, "iPhone away") { Log.i(TAG, it) } }
+        }, "hotspot-release-iphone-away").start()
+        if (!iphoneWaitReceiverRegistered) {
+            val filter = android.content.IntentFilter().apply {
+                addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED)
+                addAction(A2DP_SINK_CONNECTION_STATE)
+                addAction(HEADSET_CLIENT_CONNECTION_STATE)
+            }
+            registerReceiver(iphoneWaitReceiver, filter)
+            iphoneWaitReceiverRegistered = true
+        }
+        mainHandler.removeCallbacks(iphoneWaitPollTask)
+        mainHandler.postDelayed(iphoneWaitPollTask, IphoneWaitPolicy.POLL_MILLIS)
+    }
+
+    /** Cheap link-state poll (no paging); with no way to read it, one full restart per three minutes. */
+    private fun pollIphoneWait() {
+        if (!iphoneWait.waiting || shuttingDown.get()) return
+        val targets = iphoneWaitTargets()
+        Thread({
+            val result = BluetoothLinkProbe.poll(bluetoothAdapterOrNull(), targets)
+            runOnUiThread {
+                if (!iphoneWait.waiting || shuttingDown.get()) return@runOnUiThread
+                applyIphoneWaitAction(iphoneWait.onPoll(result, android.os.SystemClock.elapsedRealtime()), "poll $result")
+                if (iphoneWait.waiting) mainHandler.postDelayed(iphoneWaitPollTask, IphoneWaitPolicy.POLL_MILLIS)
+            }
+        }, "iphone-wait-poll").start()
+    }
+
+    private fun applyIphoneWaitAction(action: IphoneWaitPolicy.Action, why: String) {
+        if (action != IphoneWaitPolicy.Action.RETRY_NOW && action != IphoneWaitPolicy.Action.FULL_RETRY_FALLBACK) return
+        removeIphoneWaitHooks()
+        if (shuttingDown.get() || !CarPlayBackgroundSession.isOwner(this)) return
+        appendLog("iPhone wait over ($action): $why")
+        startupRetryBudget.manualRetry()
+        startupRetryStopped = false
+        reconnectAttempts = 0
+        if (menuOpen) {
+            recoveryPendingAfterMenu = true
+            return
+        }
+        restartCarPlay(getString(R.string.connecting_to_your_iphone))
+    }
+
+    private fun removeIphoneWaitHooks() {
+        mainHandler.removeCallbacks(iphoneWaitPollTask)
+        if (!iphoneWaitReceiverRegistered) return
+        iphoneWaitReceiverRegistered = false
+        runCatching { unregisterReceiver(iphoneWaitReceiver) }
+    }
+
+    /** Leaves the waiting state: manual retry, cable, transport switch, restart, shutdown. [reset] also clears the failure count. */
+    private fun cancelIphoneWait(reset: Boolean) {
+        removeIphoneWaitHooks()
+        if (reset) iphoneWait.reset() else iphoneWait.leaveWait()
     }
 
     /** Full-stack fallback when an AirPlay-only reconnect is unavailable. */
@@ -4144,6 +4457,9 @@ class CarPlayHostActivity : ComponentActivity() {
         if (!CarPlayBackgroundSession.isOwner(this)) return
         if (shuttingDown.get() || menuOpen || handshakeResetInProgress) return
         val size = activeDisplaySize ?: return
+        cancelHotspotRelease()
+        cancelIphoneWait(reset = false)
+        HotspotOwnership.newEpoch()
         startupRetryBudget.disconnected()
         startupRetryButton?.visibility = View.GONE
         appendLog(reason)
@@ -4198,18 +4514,30 @@ class CarPlayHostActivity : ComponentActivity() {
         owner.awaitVideoReleased(sinkReleaseWaitMillis)
     }
 
+    /** Debug builds and non-IHU heads keep the three-finger settings menu; release IHU builds do not. */
+    private val settingsMenuEnabled: Boolean by lazy { HostSettingsMenuPolicy.enabled(this) }
+
+    private fun settingsHintText(): String =
+        if (settingsMenuEnabled) getString(R.string.open_diplay_settings_hint, gestureFingerCount) else ""
+
     private fun openSettingsMenu() {
         if (menuOpen) return
         controller?.sendTouch(emptyList())
         loadPersistedSettings()
         settingsBaseline = captureSettingsBaseline()
         // Rebuild controls from saved values so a cancelled edit cannot reappear on reopening.
-        settingsMenu?.let { previous ->
-            val parent = previous.parent as ViewGroup
-            val index = parent.indexOfChild(previous)
-            parent.removeView(previous)
+        val existingMenu = settingsMenu
+        if (existingMenu != null) {
+            val parent = existingMenu.parent as ViewGroup
+            val index = parent.indexOfChild(existingMenu)
+            parent.removeView(existingMenu)
             settingsMenu = buildSettingsMenu()
             parent.addView(settingsMenu, index, FrameLayout.LayoutParams(-1, -1))
+        } else {
+            // Release IHU builds do not build the menu up front; create it on first use.
+            val parent = videoView?.parent as? FrameLayout ?: return
+            settingsMenu = buildSettingsMenu()
+            parent.addView(settingsMenu, FrameLayout.LayoutParams(-1, -1))
         }
         menuOpen = true
         gestureOverlay?.visibility = View.GONE
@@ -4270,7 +4598,7 @@ class CarPlayHostActivity : ComponentActivity() {
         menuOpen = false
         settingsMenu?.visibility = View.GONE
         gestureOverlay?.visibility = View.VISIBLE
-        settingsGestureHint?.text = getString(R.string.open_diplay_settings_hint, gestureFingerCount)
+        settingsGestureHint?.text = settingsHintText()
         updateDebugOverlays()
         logLines.clear()
         appendLog(
@@ -4311,6 +4639,8 @@ class CarPlayHostActivity : ComponentActivity() {
     private fun shutdown(terminateProcess: Boolean, reason: String, completion: () -> Unit = {}) {
         if (!shuttingDown.compareAndSet(false, true)) { completion(); return }
         resetSidePanel()
+        cancelHotspotRelease()
+        cancelIphoneWait(reset = true)
         startupRetryBudget.disconnected()
         restartGeneration += 1
         mainHandler.removeCallbacks(applyDisplaySize)
@@ -4417,7 +4747,7 @@ class CarPlayHostActivity : ComponentActivity() {
                 gestureTracking = false
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                if (event.pointerCount == gestureFingerCount && !gestureSequenceActive) {
+                if (settingsMenuEnabled && event.pointerCount == gestureFingerCount && !gestureSequenceActive) {
                     gestureSequenceActive = true
                     gestureTracking = true
                     gestureStartX = pointerCentroid(event, horizontal = true)
@@ -4526,6 +4856,7 @@ class CarPlayHostActivity : ComponentActivity() {
     }
 
     private fun friendlyStage(message: String): String = when {
+        message == getString(R.string.waiting_for_iphone_wake) ||
         message == getString(R.string.waiting_for_mfi_coprocessor) ||
             message == getString(R.string.requesting_mfi_usb_permission) -> message
         message.contains("Turn on Wi-Fi", true) -> getString(R.string.turn_on_wi_fi_in_the_head_unit_s_settings_to_connect)
@@ -4635,6 +4966,7 @@ class CarPlayHostActivity : ComponentActivity() {
         CarPlayStatus.WaitingForReenumeration -> getString(R.string.status_waiting_reenumeration)
         CarPlayStatus.SelectingConfiguration -> getString(R.string.selecting_carplay_configuration)
         CarPlayStatus.OpeningDataPaths -> getString(R.string.opening_usb_data_paths)
+        CarPlayStatus.WaitingForIphoneUnlock -> getString(R.string.status_unlock_iphone)
         CarPlayStatus.Pairing -> getString(R.string.pairing_with_iphone)
         CarPlayStatus.ConnectingControl -> getString(R.string.connecting_iap2_control)
         CarPlayStatus.AttachingNetwork ->
@@ -4650,6 +4982,8 @@ class CarPlayHostActivity : ComponentActivity() {
 
     private companion object {
         const val TAG = "xcertplay-usb"
+        const val A2DP_SINK_CONNECTION_STATE = "android.bluetooth.a2dp-sink.profile.action.CONNECTION_STATE_CHANGED"
+        const val HEADSET_CLIENT_CONNECTION_STATE = "android.bluetooth.headsetclient.profile.action.CONNECTION_STATE_CHANGED"
         const val SCREEN_TYPE_MAIN = 110
         const val SCREEN_TYPE_ALT = 111
         // On the teardown thread: bounded sequencing wait. Release notification retains ownership beyond
@@ -4659,6 +4993,8 @@ class CarPlayHostActivity : ComponentActivity() {
         const val DISPLAY_CHANGE_DEBOUNCE_MILLIS = 500L
         const val CONFIGURATION_POLL_INTERVAL_MILLIS = 2_000L
         const val RECONNECT_DELAY_MILLIS = 2_000L
+        /** Wait before a wired session gives back a hotspot it started; asked again while phones are on it. */
+        const val HOTSPOT_RELEASE_DELAY_MILLIS = 3 * 60_000L
         const val IAP_TUNNEL_RECONNECT_DELAY_MILLIS = 15_000L
         const val CONTROLLER_CLOSE_TIMEOUT_MILLIS = 4_000L
         const val AUDIO_CAPTURE_MARKER = "audio-capture.enabled"

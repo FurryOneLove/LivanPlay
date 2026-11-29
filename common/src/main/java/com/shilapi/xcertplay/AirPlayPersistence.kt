@@ -55,6 +55,8 @@ object AirPlayPersistence {
     private const val KEY_MANUAL_HOTSPOT_BAND = "manual_hotspot_band"
     private const val KEY_MANUAL_HOTSPOT_CHANNEL = "manual_hotspot_channel"
     private const val KEY_MANUAL_HOTSPOT_SECURITY = "manual_hotspot_security"
+    private const val KEY_KEEP_HOTSPOT_BAND = "keep_hotspot_band"
+    private const val KEY_PREVIOUS_HOTSPOT_CONFIG = "previous_hotspot_config"
     private const val KEY_DEBUG_LOGS_ENABLED = "debug_logs_enabled"
     private const val KEY_MANUFACTURER = "manufacturer"
     private const val KEY_MODEL = "model"
@@ -76,13 +78,11 @@ object AirPlayPersistence {
     private const val KEY_PHYSICAL_SIZE_BASIS = "display_physical_size_basis"
     private const val KEY_MAX_DETECTED_WIDTH = "display_max_detected_width"
     private const val KEY_MAX_DETECTED_HEIGHT = "display_max_detected_height"
-    private const val KEY_RIGHT_HAND_DRIVE = "right_hand_drive"
     private const val KEY_HIDE_TOP_BAR = "hide_top_bar"
     private const val KEY_HIDE_BOTTOM_BAR = "hide_bottom_bar"
     private const val KEY_SAFE_AREA_DRAW_OUTSIDE = "safe_area_draw_outside"
     private const val KEY_ADAPT_PIP_RESOLUTION = "adapt_pip_resolution"
     private const val KEY_AUTO_START_ON_BOOT = "auto_start_on_boot"
-    private const val KEY_LOCATION_REPORTING_ENABLED = "location_reporting_enabled"
     private const val KEY_MFI_TARGET = "mfi_target"
     private const val KEY_MFI_I2C_PATH = "mfi_i2c_path"
     private const val KEY_REMOTE_MFI_SERVER = "remote_mfi_server"
@@ -394,6 +394,22 @@ object AirPlayPersistence {
             .apply()
     }
 
+    /** "Do not change the band": the car hotspot is never moved from 2.4 to 5 GHz. */
+    fun loadKeepHotspotBand(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_KEEP_HOTSPOT_BAND, false)
+
+    fun saveKeepHotspotBand(context: Context, keep: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_KEEP_HOTSPOT_BAND, keep).apply()
+    }
+
+    /** JSON of the car hotspot configuration that was replaced when the band moved to 5 GHz. */
+    fun loadPreviousHotspotConfig(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_PREVIOUS_HOTSPOT_CONFIG, null)
+
+    fun savePreviousHotspotConfig(context: Context, json: String?) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_PREVIOUS_HOTSPOT_CONFIG, json).apply()
+    }
+
     fun loadDebugLogsEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_DEBUG_LOGS_ENABLED, false)
@@ -414,15 +430,9 @@ object AirPlayPersistence {
             .apply()
     }
 
-    fun loadLocationReportingEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_LOCATION_REPORTING_ENABLED, false)
-
-    fun saveLocationReportingEnabled(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putBoolean(KEY_LOCATION_REPORTING_ENABLED, enabled)
-            .apply()
-    }
+    /** Sending the phone location to the iPhone is gone from the app: off whatever an older version saved. */
+    @Suppress("UNUSED_PARAMETER")
+    fun loadLocationReportingEnabled(context: Context): Boolean = false
 
     fun loadManufacturer(context: Context): String =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -636,15 +646,9 @@ object AirPlayPersistence {
             .putInt(KEY_SETTINGS_GESTURE_FINGERS, fingers.coerceIn(2, 4)).apply()
     }
 
-    fun loadRightHandDrive(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_RIGHT_HAND_DRIVE, false)
-
-    fun saveRightHandDrive(context: Context, rightHandDrive: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putBoolean(KEY_RIGHT_HAND_DRIVE, rightHandDrive)
-            .apply()
-    }
+    /** The steering wheel is on the left (Russia); an older saved right-hand choice is ignored. */
+    @Suppress("UNUSED_PARAMETER")
+    fun loadRightHandDrive(context: Context): Boolean = false
 
     fun loadHideTopBar(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

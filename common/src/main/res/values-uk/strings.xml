@@ -51,13 +51,9 @@
     <string name="basis_widest_width">найбільша ширина</string>
     <string name="basis_longest_height">найбільша висота</string>
     <string name="preview_carplay_physical_size">Фізичний розмір CarPlay:\u0020</string>
-    <string name="preview_driving_side">Розташування керма:\u0020</string>
     <string name="preview_fullscreen">Повний екран:\u0020</string>
     <string name="preview_video_transport">Передавання відео:\u0020</string>
-    <string name="preview_location_reporting">Передавання геопозиції:\u0020</string>
     <string name="preview_audio_channel_mapping">Відповідність аудіоканалів:\u0020</string>
-    <string name="driving_side_right">праворуч</string>
-    <string name="driving_side_left">ліворуч</string>
     <string name="enabled_value">увімкнено</string>
     <string name="disabled_value">вимкнено</string>
     <string name="mapping_aaos_buses">шини AAOS</string>
@@ -177,7 +173,6 @@
     <string name="done">Готово</string>
     <string name="drag_to_move_pinch_to_zoom">Перетягніть, щоб перемістити; зведіть або розведіть пальці, щоб змінити масштаб</string>
     <string name="draw_outside_safe_area">Показувати поза безпечною областю</string>
-    <string name="driving_side">Розташування керма</string>
     <string name="efficient_video">Ефективне відео</string>
     <string name="enable_the_car_s_bluetooth_and_pair_your_iphone_first">Увімкніть Bluetooth автомобіля та спочатку спарте iPhone.</string>
     <string name="error">Помилка</string>
@@ -217,12 +212,10 @@
     <string name="keep_bluetooth_and_wi_fi_on_your_iphone_pair_with_the_car">Тримайте Bluetooth і Wi-Fi на iPhone увімкненими. Спарте його з Bluetooth автомобіля, а потім виберіть тут. Надайте дозвіл «Пристрої поблизу», коли з’явиться запит.</string>
     <string name="keep_your_iphone_nearby_with_bluetooth_and_wi_fi_on_allow">Тримайте iPhone поблизу з увімкненими Bluetooth і Wi-Fi.\nДозвольте CarPlay, якщо iPhone запитає.</string>
     <string name="later">Пізніше</string>
-    <string name="left_hand_drive">Кермо ліворуч</string>
     <string name="linux_device_path_for_example_dev_i2c_1">Шлях до пристрою Linux, наприклад /dev/i2c-1.</string>
     <string name="loading_image">Завантаження зображення</string>
     <string name="local_offline">Локально, без мережі</string>
     <string name="localonlyhotspot">LocalOnlyHotspot</string>
-    <string name="location">Місцезнаходження</string>
     <string name="longest_height">Найбільша висота</string>
     <string name="looking_for_your_paired_iphone">Пошук спареного iPhone…</string>
     <string name="made_possible_by_open_source">Створено завдяки відкритому коду</string>
@@ -260,7 +253,6 @@
     <string name="permissions_and_connection_help">Допомога з дозволами та підключенням</string>
     <string name="physical_length">Фізична довжина</string>
     <string name="physical_size_basis">Основа фізичного розміру</string>
-    <string name="place_carplay_s_controls_closer_to_the_driver">Розмістити елементи керування CarPlay ближче до водія.</string>
     <string name="plug_your_iphone_into_a_usb_data_port_allow_carplay_when_y">Підключіть iPhone до USB-порту для передавання даних.\nДозвольте CarPlay, якщо iPhone запитає.</string>
     <string name="prefer_a_cable">Хочете підключити кабелем?</string>
     <string name="preparing_mfi_authentication">Підготовка автентифікації MFi</string>
@@ -273,11 +265,10 @@
     <string name="remote_server_address_is_required">Укажіть адресу віддаленого сервера</string>
     <string name="remote_server_address_must_start_with_http_or_https">Адреса віддаленого сервера має починатися з http:// або https://</string>
     <string name="remote_token_contains_u_0000">Віддалений токен містить U+0000</string>
-    <string name="report_android_location_to_the_iphone">Передавати геопозицію Android на iPhone</string>
-    <string name="report_location_to_iphone">Передавати геопозицію на iPhone</string>
     <string name="report_saved_open_it_from_your_file_manager_to_share_it">Звіт збережено. Щоб поділитися ним, відкрийте його у файловому менеджері.</string>
     <string name="reports_save_to_downloads_diplay">Звіти зберігаються в Downloads/LivanPlay.\u0020</string>
     <string name="requesting_iphone_usb_permission">Запит дозволу на USB-доступ до iPhone</string>
+    <string name="status_unlock_iphone">Розблокуйте iPhone</string>
     <string name="requesting_mfi_usb_permission">Запит дозволу на USB-доступ до MFi</string>
     <string name="reset">Скинути</string>
     <string name="reset_and_connect">Скинути й підключити</string>
@@ -286,7 +277,6 @@
     <string name="resolution">Роздільна здатність</string>
     <string name="return_from_car_settings_to_diplay_then_connect_accept_the">Поверніться з налаштувань автомобіля до LivanPlay та підключіться. Підтвердьте запит CarPlay на iPhone. Інтернет-план для автомобіля не потрібен; доступність мобільних даних залежить від мережевих налаштувань телефона.</string>
     <string name="review_app_permissions">Перевірити дозволи застосунку</string>
-    <string name="right_hand_drive">Кермо праворуч</string>
     <string name="running">Працює</string>
     <string name="s_0_3x">0.3x</string>
     <string name="s_1000_ms_most_stable">1000 мс · найстабільніше</string>
@@ -317,7 +307,6 @@
     <string name="saving_report">Збереження звіту…</string>
     <string name="security">Захист</string>
     <string name="selecting_carplay_configuration">Вибір конфігурації CarPlay</string>
-    <string name="sends_precise_android_location_as_carplay_gps_data_when_th">Передає точну геопозицію Android як GPS-дані CarPlay, коли iPhone їх запитує.</string>
     <string name="server_address">Адреса сервера</string>
     <string name="set">Установити</string>
     <string name="set_up_once_your_details_stay_saved_for_the_next_drive_cha">Налаштуйте один раз. Ваші дані збережуться для наступної поїздки. Зміни діятимуть після наступного підключення.</string>
@@ -390,7 +379,6 @@
     <string name="center_map_overlay_allowed">Показ поверх інших застосунків: дозволено</string>
     <string name="center_map_usage_allowed">Доступ до даних використання: дозволено, картка показується лише на головному екрані</string>
     <string name="center_map_usage_missing">Доступ до даних використання: не дозволено, тому картка показується поверх усіх застосунків. Через ADB: adb shell appops set %1$s GET_USAGE_STATS allow</string>
-    <string name="location_reporting_reconnects">Зміна цього налаштування перепідключає активний сеанс CarPlay.</string>
     <string name="navigation_widget_description">Наступний поворот, відстань, прибуття й пісня з CarPlay</string>
     <string name="navigation_widget_label">Навігація CarPlay</string>
     <string name="widget_distance_km">%1$d км</string>
@@ -502,5 +490,5 @@
     <string name="setup_badge_adb">Потрібен ADB через мережу</string>
     <string name="setup_done_title">Усе готово</string>
     <string name="setup_done_description">Під’єднайте iPhone зараз. Цей майстер можна знову відкрити в налаштуваннях.</string>
-    <string name="ihu_hotspot_hint">Назва й пароль мають збігатися з точкою доступу самого головного пристрою (Налаштування → Мережа → Точка доступу). Потрібен діапазон 5 ГГц.</string>
+    <string name="ihu_hotspot_hint">Назва й пароль мають збігатися з точкою доступу самого головного пристрою (Налаштування → Мережа → Точка доступу). Потрібен діапазон 5 ГГц. Збереження тут не змінює точку доступу машини.</string>
 </resources>

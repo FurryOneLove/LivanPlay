@@ -50,13 +50,9 @@
     <string name="basis_widest_width">наибольшая ширина</string>
     <string name="basis_longest_height">наибольшая высота</string>
     <string name="preview_carplay_physical_size">Физический размер CarPlay:\u0020</string>
-    <string name="preview_driving_side">Сторона управления:\u0020</string>
     <string name="preview_fullscreen">Полный экран:\u0020</string>
     <string name="preview_video_transport">Видеопередача:\u0020</string>
-    <string name="preview_location_reporting">Передача местоположения:\u0020</string>
     <string name="preview_audio_channel_mapping">Сопоставление звуковых каналов:\u0020</string>
-    <string name="driving_side_right">правый</string>
-    <string name="driving_side_left">левый</string>
     <string name="enabled_value">включено</string>
     <string name="disabled_value">выключено</string>
     <string name="mapping_aaos_buses">шины AAOS</string>
@@ -172,7 +168,6 @@
     <string name="done">Готово</string>
     <string name="drag_to_move_pinch_to_zoom">Перетаскивайте для перемещения, щипайте для масштабирования</string>
     <string name="draw_outside_safe_area">Рисовать за пределами безопасной области</string>
-    <string name="driving_side">Сторона управления</string>
     <string name="efficient_video">Энергоэффективное видео</string>
     <string name="enable_the_car_s_bluetooth_and_pair_your_iphone_first">Сначала включите Bluetooth автомобиля и свяжите iPhone.</string>
     <string name="error">Ошибка</string>
@@ -211,11 +206,9 @@
     <string name="keep_bluetooth_and_wi_fi_on_your_iphone_pair_with_the_car">Держите Bluetooth и Wi-Fi включёнными на iPhone. Свяжите телефон с Bluetooth автомобиля, затем выберите iPhone здесь. Разрешите «Рядом находящиеся устройства», когда попросят.</string>
     <string name="keep_your_iphone_nearby_with_bluetooth_and_wi_fi_on_allow">Держите iPhone рядом с включёнными Bluetooth и Wi-Fi.\nРазрешите CarPlay, если iPhone попросит.</string>
     <string name="later">Позже</string>
-    <string name="left_hand_drive">Леворукий руль</string>
     <string name="linux_device_path_for_example_dev_i2c_1">Путь к устройству Linux, например /dev/i2c-1.</string>
     <string name="loading_image">Загрузка изображения</string>
     <string name="local_offline">Локальный офлайн</string>
-    <string name="location">Местоположение</string>
     <string name="longest_height">Наибольшая высота</string>
     <string name="looking_for_your_paired_iphone">Поиск связанного iPhone…</string>
     <string name="made_possible_by_open_source">Реализовано благодаря открытому коду</string>
@@ -253,7 +246,6 @@
     <string name="permissions_and_connection_help">Разрешения и справка по подключению</string>
     <string name="physical_length">Физическая длина</string>
     <string name="physical_size_basis">Основа физического размера</string>
-    <string name="place_carplay_s_controls_closer_to_the_driver">Разместите элементы управления CarPlay ближе к водителю.</string>
     <string name="plug_your_iphone_into_a_usb_data_port_allow_carplay_when_y">Подключите iPhone к порту данных USB.\nРазрешите CarPlay, если iPhone попросит.</string>
     <string name="prefer_a_cable">Предпочитаете кабель?</string>
     <string name="preparing_mfi_authentication">Подготовка аутентификации MFi</string>
@@ -266,11 +258,10 @@
     <string name="remote_server_address_is_required">Укажите адрес удалённого сервера</string>
     <string name="remote_server_address_must_start_with_http_or_https">Адрес удалённого сервера должен начинаться с http:// или https://</string>
     <string name="remote_token_contains_u_0000">Удалённый токен содержит U+0000</string>
-    <string name="report_android_location_to_the_iphone">Передавать местоположение Android на iPhone</string>
-    <string name="report_location_to_iphone">Передавать местоположение на iPhone</string>
     <string name="report_saved_open_it_from_your_file_manager_to_share_it">Отчёт сохранён. Откройте его в файловом менеджере, чтобы поделиться.</string>
     <string name="reports_save_to_downloads_diplay">Отчёты сохраняются в Downloads/LivanPlay.\u0020</string>
     <string name="requesting_iphone_usb_permission">Запрос разрешения USB для iPhone</string>
+    <string name="status_unlock_iphone">Разблокируйте iPhone</string>
     <string name="requesting_mfi_usb_permission">Запрос разрешения USB для MFi</string>
     <string name="reset">Сбросить</string>
     <string name="reset_and_connect">Сбросить и подключить</string>
@@ -279,7 +270,6 @@
     <string name="resolution">Разрешение</string>
     <string name="return_from_car_settings_to_diplay_then_connect_accept_the">Вернитесь из настроек автомобиля в LivanPlay и подключитесь. Примите запрос CarPlay на iPhone. Автомобильный тариф не требуется; доступность мобильных данных зависит от настроек сети телефона.</string>
     <string name="review_app_permissions">Проверить разрешения приложения</string>
-    <string name="right_hand_drive">Праворукий руль</string>
     <string name="running">Работает</string>
     <string name="s_1000_ms_most_stable">1000 мс · самая стабильная</string>
     <string name="s_1_choose_your_connection">1 · Выберите способ подключения</string>
@@ -306,7 +296,6 @@
     <string name="saving_report">Сохранение отчёта…</string>
     <string name="security">Защита</string>
     <string name="selecting_carplay_configuration">Выбор конфигурации CarPlay</string>
-    <string name="sends_precise_android_location_as_carplay_gps_data_when_th">Отправляет точное местоположение Android как данные GPS CarPlay по запросу iPhone.</string>
     <string name="server_address">Адрес сервера</string>
     <string name="set">Задать</string>
     <string name="set_up_once_your_details_stay_saved_for_the_next_drive_cha">Настройте один раз. Ваши данные сохранятся для следующей поездки. Изменения применяются при следующем подключении.</string>
@@ -402,7 +391,6 @@
     <string name="hotspot_control_unsupported">Прошивка не поддерживает автоматическое включение точки доступа. Откройте настройки автомобиля.</string>
     <string name="hotspot_control_timeout">Истекло время ожидания включения точки доступа. Откройте настройки автомобиля.</string>
     <string name="hotspot_control_failed">Не удалось включить точку доступа. Откройте настройки автомобиля.</string>
-    <string name="location_reporting_reconnects">Изменение этой настройки перезапускает активное подключение CarPlay.</string>
     <string name="diagnostic_report_saved_in_app">Отчёт сохранён приватно в LivanPlay, поскольку общедоступное место сохранения недоступно. Поделитесь им или просмотрите его здесь. Ничего не отправляется автоматически.</string>
     <string name="diagnostic_report_saved_to_path">Отчёт сохранён в:\n%1$s\n\nВы также можете поделиться им или просмотреть его здесь. Ничего не отправляется автоматически.</string>
     <string name="view_diagnostic_report">Просмотреть отчёт</string>
@@ -511,8 +499,9 @@
     <string name="manual_grant_cmd_hint">Или выполните эту команду ADB с компьютера:</string>
     <string name="hotspot_network_not_ready">Сеть точки доступа не готова</string>
     <string name="first_tcp_timeout">iPhone не подключился к CarPlay вовремя</string>
+    <string name="waiting_for_iphone_wake">Ждём iPhone. Включите Bluetooth на iPhone или подключите кабель.</string>
     <string name="wireless_startup_retries_exhausted">Автоматические попытки прекращены. Проверьте подключение и повторите вручную.</string>
     <string name="retry_carplay_connection">Повторить подключение</string>
     <string name="auto_grant_incomplete">Не все запрошенные разрешения удалось проверить. Посмотрите состояние каждого ниже; включите ADB по сети и повторите или настройте вручную. Уже выданные разрешения сохранены.</string>
-    <string name="ihu_hotspot_hint">Имя и пароль должны совпадать с точкой доступа самой головы (Настройки → Сеть → Точка доступа). Нужен диапазон 5 ГГц.</string>
+    <string name="ihu_hotspot_hint">Имя и пароль должны совпадать с точкой доступа самого головного устройства (Настройки → Сеть → Точка доступа). Нужен диапазон 5 ГГц. Сохранение здесь не меняет точку доступа машины.</string>
 </resources>

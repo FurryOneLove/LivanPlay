@@ -59,6 +59,12 @@ class Iap2UsbMuxHost private constructor(
     }
 
     override fun close() {
+        // Reset live TCP streams while the pipe still works, so the phone does not keep half-open
+        // lockdown/carkit connections that would feed stale bytes into the next host instance.
+        val resettable = synchronized(stateLock) {
+            if (closed || failure != null) emptyList() else connections.values.toList()
+        }
+        resettable.forEach { it.resetOnHostClose(CLOSE_RST_TIMEOUT_MILLIS) }
         val activeConnections = synchronized(stateLock) {
             if (closed) return
             closed = true
@@ -82,6 +88,7 @@ class Iap2UsbMuxHost private constructor(
         acknowledgement: Int,
         flags: Int,
         payload: ByteArray,
+        writeTimeoutMillis: Int = WRITE_TIMEOUT_MILLIS,
     ) {
         if (payload.size > 512) Log.i("xcertplay-usb", "usbmux TX source=$sourcePort destination=$destinationPort bytes=${payload.size} seq=$sequence ack=$acknowledgement")
         val tcp = ByteArray(TCP_HEADER_BYTES + payload.size)
@@ -93,7 +100,7 @@ class Iap2UsbMuxHost private constructor(
         tcp[13] = flags.toByte()
         putU16(tcp, 14, TCP_WINDOW_FIELD)
         payload.copyInto(tcp, TCP_HEADER_BYTES)
-        sendFrame(PROTOCOL_TCP, tcp)
+        sendFrame(PROTOCOL_TCP, tcp, writeTimeoutMillis)
     }
 
     internal fun removeConnection(connection: Iap2UsbMuxTcpConnection) {
@@ -104,7 +111,28 @@ class Iap2UsbMuxHost private constructor(
         }
     }
 
+    /**
+     * Reads whatever the previous host instance left in bulk IN (for example the tail of an iPhone
+     * syslog stream) until the endpoint is silent. Anything that is not a USBMUX VERSION reply is
+     * dropped; a VERSION reply is kept for the handshake below.
+     */
+    private fun drainStaleInput() {
+        val deadline = System.nanoTime() + DRAIN_MAX_MILLIS * NANOS_PER_MILLISECOND
+        var drained = 0
+        while (System.nanoTime() < deadline && drained < DRAIN_MAX_BYTES) {
+            val bytes = pipe.read(DRAIN_POLL_MILLIS) ?: break
+            if (bytes.isEmpty()) continue
+            drained += bytes.size
+            synchronized(stateLock) { receiveFrames.append(bytes) }
+        }
+        if (drained > 0) {
+            val kept = synchronized(stateLock) { receiveFrames.resyncToVersion() }
+            Log.i("xcertplay-usb", "usbmux drained stale input bytes=$drained versionKept=$kept")
+        }
+    }
+
     private fun begin() {
+        drainStaleInput()
         val version = ByteArray(VERSION_MESSAGE_BYTES)
         putU32(version, 0, PROTOCOL_VERSION)
         putU32(version, 4, VERSION_MESSAGE_BYTES)
@@ -114,6 +142,7 @@ class Iap2UsbMuxHost private constructor(
         // a distinct "version reply" here; waiting for it discards the valid reply and times out.
         val deadline = System.nanoTime() + HANDSHAKE_TIMEOUT_MILLIS * NANOS_PER_MILLISECOND
         var staleFrames = 0
+        var resyncs = 0
         var reply: UsbMuxFrame
         while (true) {
             val remainingNanos = deadline - System.nanoTime()
@@ -121,8 +150,16 @@ class Iap2UsbMuxHost private constructor(
                 throw IphoneUsbException.TimedOut("Timed out waiting for the USBMUX version reply")
             }
             val remainingMillis = (remainingNanos + NANOS_PER_MILLISECOND - 1) / NANOS_PER_MILLISECOND
-            reply = takeFrame(remainingMillis)
-                ?: throw IphoneUsbException.TimedOut("Timed out waiting for the USBMUX version reply")
+            reply = try {
+                takeFrame(remainingMillis)
+            } catch (error: IphoneUsbException.Protocol) {
+                // A garbled stream before the handshake completes is stale data, not a reason to
+                // fail: drop it and look for the VERSION reply in what arrives next.
+                if (++resyncs > MAX_HANDSHAKE_RESYNCS) throw error
+                val found = synchronized(stateLock) { receiveFrames.resyncToVersion() }
+                Log.w("xcertplay-usb", "usbmux handshake resync after '${error.message}' versionFound=$found")
+                continue
+            } ?: throw IphoneUsbException.TimedOut("Timed out waiting for the USBMUX version reply")
             if (
                 reply.protocol == PROTOCOL_VERSION &&
                 reply.length == VERSION_MESSAGE_BYTES &&
@@ -179,7 +216,7 @@ class Iap2UsbMuxHost private constructor(
         }
     }
 
-    private fun sendFrame(protocol: Int, payload: ByteArray) = synchronized(writeLock) {
+    private fun sendFrame(protocol: Int, payload: ByteArray, writeTimeoutMillis: Int = WRITE_TIMEOUT_MILLIS) = synchronized(writeLock) {
         val sequenceAndAcknowledgement = synchronized(stateLock) {
             checkOpenLocked()
             nextMuxSequence to nextMuxAcknowledgement
@@ -192,7 +229,7 @@ class Iap2UsbMuxHost private constructor(
         putU16(frame, 14, sequenceAndAcknowledgement.second)
         payload.copyInto(frame, MUX_HEADER_BYTES)
         try {
-            pipe.write(frame, WRITE_TIMEOUT_MILLIS)
+            pipe.write(frame, writeTimeoutMillis)
         } catch (error: IphoneUsbException) {
             fail(error)
             throw error
@@ -283,6 +320,11 @@ class Iap2UsbMuxHost private constructor(
         private const val CONNECT_TIMEOUT_MILLIS = 5_000L
         private const val WRITE_TIMEOUT_MILLIS = 2_000
         private const val CLOSE_JOIN_MARGIN_MILLIS = 100L
+        private const val CLOSE_RST_TIMEOUT_MILLIS = 100
+        private const val DRAIN_POLL_MILLIS = 30L
+        private const val DRAIN_MAX_MILLIS = 300L
+        private const val DRAIN_MAX_BYTES = 256 * 1024
+        private const val MAX_HANDSHAKE_RESYNCS = 16
 
         /** Performs the USBMUX v2 handshake and starts the framed reader. */
         fun open(
@@ -423,6 +465,24 @@ class Iap2UsbMuxTcpConnection internal constructor(
             }
         }
         host.removeConnection(this)
+    }
+
+    /** Best-effort RST while the host closes; never blocks longer than [timeoutMillis] per write. */
+    internal fun resetOnHostClose(timeoutMillis: Int) {
+        val shouldReset = synchronized(stateLock) { connected && !closed }
+        if (!shouldReset) return
+        try {
+            synchronized(writeLock) {
+                val sequenceAndAck = synchronized(stateLock) { nextSequence to nextAcknowledgement }
+                host.sendTcp(
+                    sourcePort, destinationPort, sequenceAndAck.first, sequenceAndAck.second,
+                    TCP_RST or TCP_ACK, ByteArray(0), timeoutMillis,
+                )
+            }
+        } catch (_: IphoneUsbException) {
+            // The pipe is being torn down anyway.
+        } catch (_: RuntimeException) {
+        }
     }
 
     internal fun beginConnect() {

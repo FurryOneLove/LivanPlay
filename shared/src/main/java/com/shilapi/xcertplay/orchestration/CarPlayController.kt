@@ -39,7 +39,7 @@ import com.shilapi.xcertplay.mfi.Iap2MfiAuthenticationClient
 import com.shilapi.xcertplay.mfi.MfiAuthenticationClient
 import com.shilapi.xcertplay.mfi.RemoteMfiAuthenticationClient
 import com.shilapi.xcertplay.mfi.LocalMfiAuthenticationClient
-import com.shilapi.xcertplay.navigation.LivanDimNavigation
+import com.shilapi.xcertplay.navigation.RouteGuidanceBroadcast
 import com.shilapi.xcertplay.network.CarPlayBonjour
 import com.shilapi.xcertplay.network.diagnosticSummary
 import com.shilapi.xcertplay.network.CarPlayVpnService
@@ -84,6 +84,7 @@ import com.shilapi.xcertplay.transport.IphoneUsbMatcher
 import com.shilapi.xcertplay.transport.LinuxI2cTransport
 import com.shilapi.xcertplay.transport.LockdownCarKitClient
 import com.shilapi.xcertplay.transport.LockdownPairingClient
+import com.shilapi.xcertplay.transport.LockdownPairingException
 import com.shilapi.xcertplay.transport.LockdownPairRecord
 import com.shilapi.xcertplay.transport.NcmFunctionDiscovery
 import com.shilapi.xcertplay.transport.NcmUsbBridge
@@ -94,6 +95,7 @@ import java.net.Inet6Address
 import com.shilapi.xcertplay.platform.VehiclePlatform
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -124,6 +126,8 @@ sealed class CarPlayStatus {
     data object DiscoveringIphone : CarPlayStatus()
     data object WaitingForIphone : CarPlayStatus()
     data object RequestingIphonePermission : CarPlayStatus()
+    /** The iPhone refused pairing because it is locked; retried every second. */
+    data object WaitingForIphoneUnlock : CarPlayStatus()
     data object WaitingForReenumeration : CarPlayStatus()
     data object SelectingConfiguration : CarPlayStatus()
     data object OpeningDataPaths : CarPlayStatus()
@@ -163,12 +167,16 @@ class CarPlayController(
     private val clearPairRecord: () -> Unit = {},
     private val locationProvider: Iap2LocationProvider? = null,
     private val vehicleStatusProvider: com.shilapi.xcertplay.transport.VehicleStatusProvider? = null,
+    /** Live hotspot frequency in MHz for an AP interface; the host supplies it where the public APIs hide it. */
+    private val channelProbe: ((String) -> Int?)? = null,
+    /** BSSID of the AP interface when the platform masks its MAC (the host asks the vendor hostapd). */
+    private val bssidProbe: ((String) -> String?)? = null,
 ) : Closeable {
     init {
         require(!config.locationReportingEnabled || locationProvider != null) {
             "A location provider is required when location reporting is enabled"
         }
-        LivanDimNavigation.start(context.applicationContext)
+        RouteGuidanceBroadcast.start(context.applicationContext)
     }
 
     private enum class Phase { IDLE, MFI, WIRELESS, IPHONE, REENUMERATION, DATAPATHS, CONTROL }
@@ -209,6 +217,12 @@ class CarPlayController(
 
     @Volatile private var closed = false
     @Volatile private var phase = Phase.IDLE
+    private val startupTimeline = StartupTimeline()
+    private var gcBlockingMillisAtStart = 0L
+    @Volatile private var timedNcm: NcmUsbBridge? = null
+    /** Device whose CarPlay configuration was reused without a fresh USB enumeration, if any. */
+    @Volatile private var reusedDescriptorsDevice: UsbDevice? = null
+    private val freshEnumerationRestart = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var ch341Host: Ch341UsbHost? = null
     @Volatile private var mfiSession: MfiSession? = null
     @Volatile private var mux: Iap2UsbMuxHost? = null
@@ -287,7 +301,7 @@ class CarPlayController(
         override fun onSessionActive(session: AirPlaySession) {
             val replacement = activeSession !== session
             if (replacement) {
-                LivanDimNavigation.start(appContext)
+                RouteGuidanceBroadcast.start(appContext)
                 com.shilapi.xcertplay.glance.CarPlayGlance.setConnected(true)
                 // The gear may have changed since /info.
                 if (videoListener != null) {
@@ -307,7 +321,7 @@ class CarPlayController(
         override fun onSessionEnded(session: AirPlaySession) {
             if (activeSession === session) {
                 activeSession = null
-                LivanDimNavigation.end()
+                RouteGuidanceBroadcast.end()
                 com.shilapi.xcertplay.glance.CarPlayGlance.setConnected(false)
                 videoListener?.onVideoSessionEnded()
                 synchronized(playbackStatus) {
@@ -325,6 +339,10 @@ class CarPlayController(
         override fun onTransportError(message: String) {
             debugLog("AirPlay transport error: $message")
             uiListener?.onTransportError(message)
+        }
+
+        override fun onVideoFrameRendered(session: AirPlaySession) {
+            if (activeSession === session) emitStartupTiming()
         }
 
         override fun onDeviceInfo(session: AirPlaySession, info: AirPlayDeviceInfo) {
@@ -594,7 +612,7 @@ class CarPlayController(
         val teardownStarted = System.nanoTime()
         connectionDiagnostic("teardown begin transport=${config.transport}")
         videoGate?.close()
-        LivanDimNavigation.end()
+        RouteGuidanceBroadcast.end()
         com.shilapi.xcertplay.glance.CarPlayGlance.setConnected(false)
         closeReceivers()
         availabilityPollGeneration.incrementAndGet()
@@ -714,7 +732,7 @@ class CarPlayController(
     }
 
     private fun onRouteFrame(frame: com.shilapi.xcertplay.iap2.wire.Iap2Frame) {
-        LivanDimNavigation.onFrame(frame)
+        RouteGuidanceBroadcast.onFrame(frame)
         com.shilapi.xcertplay.glance.CarPlayGlance.onFrame(frame)
         synchronized(playbackStatus) {
             val previousPlaying = playbackStatus.playing
@@ -1071,6 +1089,7 @@ class CarPlayController(
             wirelessActiveReported.set(false)
             wirelessHandoffFellBack.set(false)
             val next = wirelessGeneration.incrementAndGet()
+            beginStartupTiming(wireless = true)
             onStatus(CarPlayStatus.StartingHotspot, next)
             next
         }
@@ -1095,6 +1114,8 @@ class CarPlayController(
     }
 
     private fun runWireless(generation: Int) {
+        val infoFuture = CompletableFuture<WirelessHotspotInfo>()
+        val endpointFuture = CompletableFuture<Iap2WirelessCarPlayEndpoint>()
         try {
             debugLog("wireless bring-up generation=$generation starting")
             closeWirelessStack(generation = generation)
@@ -1127,7 +1148,165 @@ class CarPlayController(
             firstTcpWatchdog = watchdog
             val mfi = mfiSession?.client
                 ?: throw IOException("MFi coprocessor client is unavailable")
+            val parallelRfcomm = VehiclePlatform.isEcarxIhu
+            val earlySsid = config.manualHotspotSsid
+                .takeIf { config.wirelessHotspotMode == WirelessHotspotMode.MANUAL }
+            var bluetoothTarget: Pair<BluetoothDevice, String>? = null
+            fun selectBluetooth(): Pair<BluetoothDevice, String> {
+                bluetoothTarget?.let { return it }
+                val adapter = bluetoothAdapter
+                    ?: throw IOException("Bluetooth adapter is unavailable")
+                if (!adapter.isEnabled) throw IOException("Bluetooth is not enabled")
+                val device = selectWirelessBluetoothDevice(adapter)
+                val hostBluetoothMac = accessoryBluetoothMac(adapter)
+                debugLog(
+                    "wireless selected Bluetooth target name=${device.name ?: "unknown"} " +
+                        "address=${device.address} localBt=$hostBluetoothMac",
+                )
+                return (device to hostBluetoothMac).also { bluetoothTarget = it }
+            }
+            fun rfcommControl() {
+                try {
+                    val (device, hostBluetoothMac) = selectBluetooth()
+                    onStatus(CarPlayStatus.ConnectingBluetooth)
+                    debugLog(
+                        "wireless RFCOMM connecting address=${device.address} " +
+                            "uuid=$IAP2_IPHONE_UUID",
+                    )
+                    val socket = synchronized(wirelessResourceLock) {
+                        if (isStaleWirelessRun(generation)) return
+                        device.createRfcommSocketToServiceRecord(UUID.fromString(IAP2_IPHONE_UUID))
+                            .also { bluetoothSocket = it }
+                    }
+                    logBluetoothConnectionSnapshot(device, "before-connect")
+                    val bluetoothStarted = System.nanoTime()
+                    try {
+                        connectBluetoothSocket(socket, device.address)
+                        connectionDiagnostic("Bluetooth connect completed elapsedMs=${elapsedMillis(bluetoothStarted)} " +
+                            "socketReportedConnected=${runCatching { socket.isConnected }.getOrNull() ?: "unknown"}")
+                    } catch (error: Throwable) {
+                        connectionDiagnostic(
+                            "Bluetooth connect failed elapsedMs=${elapsedMillis(bluetoothStarted)} " +
+                                "failureClass=${diagnosticFailureClass(error)}",
+                        )
+                        logBluetoothConnectionSnapshot(device, "after-failure")
+                        if (VehiclePlatform.isEcarxIhu && error is IOException && error !is WirelessStartupException &&
+                            error.cause !is InterruptedException
+                        ) {
+                            // Typed for the host: no iAP2 traffic yet, so the iPhone is away or its Bluetooth is off.
+                            throw WirelessStartupException(WirelessStartupFailure.IPHONE_UNREACHABLE, error.message, error)
+                        }
+                        throw error
+                    }
+                    debugLog("wireless RFCOMM connected address=${device.address}")
+                    logBluetoothConnectionSnapshot(device, "after-connect")
+                    if (isStaleWirelessRun(generation)) {
+                        return
+                    }
+                    val stream = synchronized(wirelessResourceLock) {
+                        if (isStaleWirelessRun(generation)) return
+                        try {
+                            BluetoothRfcommDuplexStream(socket, ::connectionDiagnostic).also { bluetoothStream = it }
+                        } finally {
+                            // The stream owns the connected socket and also closes it if stream getters
+                            // fail. Do not retain a second socket owner in bootstrap teardown.
+                            if (bluetoothSocket === socket) bluetoothSocket = null
+                        }
+                    }
+                    val channel = Iap2Session.openWireless(
+                        stream,
+                        traceContext = "wireless-rfcomm",
+                        onTrace = ::debugLog,
+                        onArtwork = ::onArtworkTransfer,
+                    )
+                    synchronized(wirelessResourceLock) {
+                        if (isStaleWirelessRun(generation)) {
+                            channel.close()
+                            return
+                        }
+                        csm = channel
+                    }
+                    debugLog("wireless iAP2 CSM channel opened over RFCOMM")
+                    if (isStaleWirelessRun(generation)) {
+                        return
+                    }
+                    val ssid = if (parallelRfcomm && earlySsid != null) earlySsid
+                        else awaitWirelessFuture(infoFuture, generation).ssid
+                    val bootstrapIdentification = wirelessIdentifications(hostBluetoothMac, ssid).first
+                    onStatus(CarPlayStatus.RunningWireless)
+                    debugLog(
+                        "wireless Bluetooth iAP2 bootstrap starting " +
+                            "location=false vehicleStatus=false",
+                    )
+                    // With parallel RFCOMM the hotspot is not up yet; beforeStartSession validates it later.
+                    if (!parallelRfcomm) hotspot?.validateReady()
+                    val result = Iap2WirelessControlClient(
+                        session = channel,
+                        mfi = Iap2MfiAuthenticationClient(mfi),
+                    ).run(
+                        identification = bootstrapIdentification,
+                        endpointProvider = { awaitWirelessFuture(endpointFuture, generation) },
+                        timeoutMillis = controlLoopTimeoutMillis(),
+                        keepAliveAfterDeadline = { keepBluetoothControlAlive(generation) },
+                        beforeStartSession = { hotspot?.validateReady() },
+                        onStartSessionSent = { watchdog.startSessionSent(it.sentAtNanos) },
+                        onIncoming = ::onRouteFrame,
+                        onProgress = { message ->
+                            wirelessDiagnostics?.controlProgress(message)
+                            debugLog(message)
+                        },
+                    )
+                    if (isStaleWirelessRun(generation)) {
+                        return
+                    }
+                    when (result.terminal) {
+                        Iap2WirelessControlTerminal.CHANNEL_CLOSED -> {
+                            debugLog(
+                                "wireless RFCOMM EOF: iap2State=${result.stage} " +
+                                    "wirelessCarPlayAvailable=${result.wirelessCarPlayAvailableSeen} " +
+                                    "transportIdentifier=${result.transportNotificationSeen} " +
+                                    "carPlayStartSessions=${result.carPlayStartSessionsSent} " +
+                                    "postTransportConfigs=${result.postTransportWiFiConfigurationsSent} " +
+                                    "handoffRequested=${wirelessHandoffRequested.get()} " +
+                                    "tunnelReady=${wirelessTunnelReady.get()} " +
+                                    "wirelessActive=${wirelessActiveReported.get()}",
+                            )
+                            if (!wirelessActiveReported.get()) {
+                                val handoffInProgress = isWirelessHandoffInProgress(
+                                    handoffRequested = wirelessHandoffRequested.get(),
+                                    tunnelActive = wirelessTunnelChannel != null,
+                                    sessionActive = activeSession != null,
+                                )
+                                if (!handoffInProgress) {
+                                    throw IOException(
+                                        "Wireless CarPlay control channel closed before tunnel iAP2 ready",
+                                    )
+                                }
+                                debugLog(
+                                    "wireless Bluetooth bootstrap closed during handoff; " +
+                                        "keeping the Wi-Fi AirPlay tunnel alive",
+                                )
+                            }
+                        }
+                        Iap2WirelessControlTerminal.TIMED_OUT ->
+                            if (!wirelessActiveReported.get()) {
+                                onStatus(CarPlayStatus.ControlEnded)
+                            }
+                    }
+                } catch (error: Throwable) {
+                    handleWirelessRunFailure(error, generation)
+                }
+            }
+            if (parallelRfcomm) {
+                // The phone only needs the hotspot data at 0x5702/0x4300, so Bluetooth, iAP2
+                // identification and MFi authentication overlap with the hotspot start-up.
+                selectBluetooth()
+                Thread({ rfcommControl() }, "wireless-rfcomm-control").apply { isDaemon = true; start() }
+            }
             val hotspotInfo = startWirelessHotspot(generation)
+            infoFuture.complete(hotspotInfo)
+            startupTimeline.mark("hotspotReady")
+            hotspotInfo.frequencySource?.let { startupTimeline.label("freqSource", it) }
             if (isStaleWirelessRun(generation)) {
                 return
             }
@@ -1184,15 +1363,7 @@ class CarPlayController(
             )
             onStatus(CarPlayStatus.WaitingForPairedIphone)
 
-            val adapter = bluetoothAdapter
-                ?: throw IOException("Bluetooth adapter is unavailable")
-            if (!adapter.isEnabled) throw IOException("Bluetooth is not enabled")
-            val device = selectWirelessBluetoothDevice(adapter)
-            val hostBluetoothMac = accessoryBluetoothMac(adapter)
-            debugLog(
-                "wireless selected Bluetooth target name=${device.name ?: "unknown"} " +
-                    "address=${device.address} localBt=$hostBluetoothMac",
-            )
+            val (device, hostBluetoothMac) = selectBluetooth()
             val wirelessAirPlayConfig = airPlayConfig.copy(
                 deviceId = deviceIdentifier,
                 btMac = hostBluetoothMac,
@@ -1260,71 +1431,6 @@ class CarPlayController(
                 return
             }
 
-            onStatus(CarPlayStatus.ConnectingBluetooth)
-            debugLog(
-                "wireless RFCOMM connecting address=${device.address} " +
-                    "uuid=$IAP2_IPHONE_UUID",
-            )
-            val socket = synchronized(wirelessResourceLock) {
-                if (isStaleWirelessRun(generation)) return
-                device.createRfcommSocketToServiceRecord(UUID.fromString(IAP2_IPHONE_UUID))
-                    .also { bluetoothSocket = it }
-            }
-            logBluetoothConnectionSnapshot(device, "before-connect")
-            val bluetoothStarted = System.nanoTime()
-            try {
-                connectBluetoothSocket(socket, device.address)
-                connectionDiagnostic("Bluetooth connect completed elapsedMs=${elapsedMillis(bluetoothStarted)} " +
-                    "socketReportedConnected=${runCatching { socket.isConnected }.getOrNull() ?: "unknown"}")
-            } catch (error: Throwable) {
-                connectionDiagnostic(
-                    "Bluetooth connect failed elapsedMs=${elapsedMillis(bluetoothStarted)} " +
-                        "failureClass=${diagnosticFailureClass(error)}",
-                )
-                logBluetoothConnectionSnapshot(device, "after-failure")
-                throw error
-            }
-            debugLog("wireless RFCOMM connected address=${device.address}")
-            logBluetoothConnectionSnapshot(device, "after-connect")
-            if (isStaleWirelessRun(generation)) {
-                return
-            }
-            val stream = synchronized(wirelessResourceLock) {
-                if (isStaleWirelessRun(generation)) return
-                try {
-                    BluetoothRfcommDuplexStream(socket, ::connectionDiagnostic).also { bluetoothStream = it }
-                } finally {
-                    // The stream owns the connected socket and also closes it if stream getters
-                    // fail. Do not retain a second socket owner in bootstrap teardown.
-                    if (bluetoothSocket === socket) bluetoothSocket = null
-                }
-            }
-            val channel = Iap2Session.openWireless(
-                stream,
-                traceContext = "wireless-rfcomm",
-                onTrace = ::debugLog,
-                onArtwork = ::onArtworkTransfer,
-            )
-            synchronized(wirelessResourceLock) {
-                if (isStaleWirelessRun(generation)) {
-                    channel.close()
-                    return
-                }
-                csm = channel
-            }
-            debugLog("wireless iAP2 CSM channel opened over RFCOMM")
-            if (isStaleWirelessRun(generation)) {
-                return
-            }
-            val wirelessIdentification = Iap2WirelessIdentification(hostBluetoothMac, hotspotInfo.ssid)
-            val bootstrapIdentification = config.identification.forWirelessLink(
-                Iap2WirelessLinkRole.BLUETOOTH_BOOTSTRAP,
-                wirelessIdentification,
-            )
-            val runtimeIdentification = config.identification.forWirelessLink(
-                Iap2WirelessLinkRole.RUNTIME_TUNNEL,
-                wirelessIdentification,
-            )
             val endpoint = Iap2WirelessCarPlayEndpoint(
                 ssid = hotspotInfo.ssid,
                 passphrase = hotspotInfo.passphrase,
@@ -1337,7 +1443,7 @@ class CarPlayController(
                 sourceVersion = airPlayConfig.sourceVersion,
                 accessPointBssid = hotspotInfo.accessPointBssid,
             )
-            wirelessRuntimeIdentification = runtimeIdentification
+            wirelessRuntimeIdentification = wirelessIdentifications(hostBluetoothMac, hotspotInfo.ssid).second
             wirelessAirPlayEndpoint = endpoint
             debugLog(
                 "wireless endpoint addressCount=${endpoint.ipAddresses.size} " +
@@ -1345,79 +1451,54 @@ class CarPlayController(
                     "port=${endpoint.airPlayPort} channel=${endpoint.channel} security=${endpoint.security}",
             )
             media.setIapTunnelHandler(::startWirelessTunnelControl)
-
-            onStatus(CarPlayStatus.RunningWireless)
-            debugLog(
-                "wireless Bluetooth iAP2 bootstrap starting " +
-                    "location=false vehicleStatus=false",
-            )
-            startedHotspot?.validateReady()
-            val result = Iap2WirelessControlClient(
-                session = channel,
-                mfi = Iap2MfiAuthenticationClient(mfi),
-            ).run(
-                identification = bootstrapIdentification,
-                endpoint = endpoint,
-                timeoutMillis = controlLoopTimeoutMillis(),
-                keepAliveAfterDeadline = { keepBluetoothControlAlive(generation) },
-                beforeStartSession = { startedHotspot?.validateReady() },
-                onStartSessionSent = { watchdog.startSessionSent(it.sentAtNanos) },
-                onIncoming = ::onRouteFrame,
-                onProgress = { message ->
-                    diagnostics.controlProgress(message)
-                    debugLog(message)
-                },
-            )
-            if (isStaleWirelessRun(generation)) {
-                return
-            }
-            when (result.terminal) {
-                Iap2WirelessControlTerminal.CHANNEL_CLOSED -> {
-                    debugLog(
-                        "wireless RFCOMM EOF: iap2State=${result.stage} " +
-                            "wirelessCarPlayAvailable=${result.wirelessCarPlayAvailableSeen} " +
-                            "transportIdentifier=${result.transportNotificationSeen} " +
-                            "carPlayStartSessions=${result.carPlayStartSessionsSent} " +
-                            "postTransportConfigs=${result.postTransportWiFiConfigurationsSent} " +
-                            "handoffRequested=${wirelessHandoffRequested.get()} " +
-                            "tunnelReady=${wirelessTunnelReady.get()} " +
-                            "wirelessActive=${wirelessActiveReported.get()}",
-                    )
-                    if (!wirelessActiveReported.get()) {
-                        val handoffInProgress = isWirelessHandoffInProgress(
-                            handoffRequested = wirelessHandoffRequested.get(),
-                            tunnelActive = wirelessTunnelChannel != null,
-                            sessionActive = activeSession != null,
-                        )
-                        if (!handoffInProgress) {
-                            throw IOException(
-                                "Wireless CarPlay control channel closed before tunnel iAP2 ready",
-                            )
-                        }
-                        debugLog(
-                            "wireless Bluetooth bootstrap closed during handoff; " +
-                                "keeping the Wi-Fi AirPlay tunnel alive",
-                        )
-                    }
-                }
-                Iap2WirelessControlTerminal.TIMED_OUT ->
-                    if (!wirelessActiveReported.get()) {
-                        onStatus(CarPlayStatus.ControlEnded)
-                    }
-            }
+            endpointFuture.complete(endpoint)
+            if (!parallelRfcomm) rfcommControl()
         } catch (error: Throwable) {
-            if (isStaleWirelessRun(generation)) {
-                return
-            }
-            if (wirelessActiveReported.get() && error !is Error) {
-                debugLog("wireless RFCOMM control ended after tunnel handoff: ${error.message}")
-            } else {
-                debugLog("wireless bring-up failed", error)
-                if (error is Error) throw error
-                fail(error, generation)
-                closeWirelessStack(generation = generation)
+            infoFuture.completeExceptionally(error)
+            endpointFuture.completeExceptionally(error)
+            handleWirelessRunFailure(error, generation)
+        }
+    }
+
+    private fun handleWirelessRunFailure(error: Throwable, generation: Int) {
+        if (isStaleWirelessRun(generation)) {
+            return
+        }
+        if (error is WirelessPeerFailure) {
+            // The start-up thread reports its own failure; this side only stopped waiting for it.
+            debugLog("wireless Bluetooth control stopped: ${error.message}")
+            return
+        }
+        if (wirelessActiveReported.get() && error !is Error) {
+            debugLog("wireless RFCOMM control ended after tunnel handoff: ${error.message}")
+        } else {
+            debugLog("wireless bring-up failed", error)
+            if (error is Error) throw error
+            fail(error, generation)
+            closeWirelessStack(generation = generation)
+        }
+    }
+
+    private class WirelessPeerFailure(cause: Throwable?) : IOException("hotspot start-up failed", cause)
+
+    private fun <T> awaitWirelessFuture(future: CompletableFuture<T>, generation: Int): T {
+        val deadline = System.nanoTime() + WIRELESS_FUTURE_TIMEOUT_MILLIS * 1_000_000L
+        while (true) {
+            if (isStaleWirelessRun(generation)) throw java.io.InterruptedIOException("wireless run superseded")
+            try {
+                return future.get(250, TimeUnit.MILLISECONDS)
+            } catch (_: java.util.concurrent.TimeoutException) {
+                if (System.nanoTime() >= deadline) throw IOException("Timed out waiting for the hotspot data")
+            } catch (error: java.util.concurrent.ExecutionException) {
+                throw WirelessPeerFailure(error.cause)
             }
         }
+    }
+
+    private fun wirelessIdentifications(bluetoothMac: String, ssid: String): Pair<Iap2IdentificationConfig, Iap2IdentificationConfig> {
+        val identification = Iap2WirelessIdentification(bluetoothMac, ssid)
+        return config.identification.forWirelessLink(Iap2WirelessLinkRole.BLUETOOTH_BOOTSTRAP, identification) to
+            config.identification.forWirelessLink(Iap2WirelessLinkRole.RUNTIME_TUNNEL, identification)
     }
 
     private fun startWirelessTunnelControl(stream: BlockingDuplexByteStream): Boolean {
@@ -1534,7 +1615,10 @@ class CarPlayController(
                         true
                     }
                 }
-                if (firstFrame) uiListener?.onVideoFrameRendered(session)
+                if (firstFrame) {
+                    emitStartupTiming()
+                    uiListener?.onVideoFrameRendered(session)
+                }
             }
 
             override fun onDebugLog(message: String) {
@@ -1661,6 +1745,9 @@ class CarPlayController(
         availabilityPollGeneration.incrementAndGet()
         phase = Phase.IPHONE
         reenumerationAttempts = 0
+        reusedDescriptorsDevice = null
+        freshEnumerationRestart.set(false)
+        beginStartupTiming(wireless = false)
         onStatus(CarPlayStatus.DiscoveringIphone)
         checkIphoneAvailability()
     }
@@ -1712,6 +1799,9 @@ class CarPlayController(
                 // The system broadcast and the polling fallback can both observe the grant.
                 if (!permissionGrant.compareAndSet(false, true)) return
                 debugLog("wired iPhone USB permission granted")
+                // The abandoned attempt has unwound by the time the phone re-enumerates.
+                freshEnumerationRestart.set(false)
+                if (phase == Phase.REENUMERATION) startupTimeline.mark("reenum")
                 permissionPollGeneration++
                 when (phase) {
                     Phase.REENUMERATION, Phase.IPHONE -> {
@@ -1727,6 +1817,8 @@ class CarPlayController(
                                 }}",
                         )
                         if (configuration != null) {
+                            reusedDescriptorsDevice =
+                                result.device.takeIf { reenumerationAttempts == 0 && VehiclePlatform.isEcarxIhu }
                             openDataPaths(result.device)
                         } else if (reenumerationAttempts < MAXIMUM_REENUMERATION_ATTEMPTS) {
                             beginReenumeration(result.device)
@@ -1751,7 +1843,11 @@ class CarPlayController(
     /** Some Android builds grant the dialog without delivering the permission broadcast. */
     private fun pollIphonePermission(device: UsbDevice) {
         val generation = ++permissionPollGeneration
-        val deadlineNanos = System.nanoTime() + PERMISSION_POLL_TIMEOUT_MILLIS * 1_000_000L
+        val startedNanos = System.nanoTime()
+        val deadlineNanos = startedNanos + PERMISSION_POLL_TIMEOUT_MILLIS * 1_000_000L
+        fun nextDelay() = PermissionPollPolicy.intervalMillis(
+            (System.nanoTime() - startedNanos) / 1_000_000L, VehiclePlatform.isEcarxIhu,
+        )
         val check = object : Runnable {
             override fun run() {
                 if (closed || generation != permissionPollGeneration) return
@@ -1769,10 +1865,10 @@ class CarPlayController(
                     }
                     return
                 }
-                mainHandler.postDelayed(this, PERMISSION_POLL_INTERVAL_MILLIS)
+                mainHandler.postDelayed(this, nextDelay())
             }
         }
-        mainHandler.postDelayed(check, PERMISSION_POLL_INTERVAL_MILLIS)
+        mainHandler.postDelayed(check, nextDelay())
     }
 
     private fun beginReenumeration(device: UsbDevice) {
@@ -1784,7 +1880,10 @@ class CarPlayController(
             when (transition) {
                 IphoneUsbHost.TransitionResult.ReenumerationRequested ->
                     onStatus(CarPlayStatus.WaitingForReenumeration)
-                is IphoneUsbHost.TransitionResult.Failed -> fail(transition.error)
+                is IphoneUsbHost.TransitionResult.Failed -> {
+                    freshEnumerationRestart.set(false)
+                    fail(transition.error)
+                }
             }
         }
     }
@@ -1817,6 +1916,10 @@ class CarPlayController(
 
     private fun openDataPaths(device: UsbDevice) {
         phase = Phase.DATAPATHS
+        debugLog(
+            "wired NCM packet filter after StartSession: " +
+                if (config.ncmPacketFilterAfterStartSession) "0x%04x".format(config.ncmPacketFilterValue) else "off",
+        )
         debugLog("wired opening iPhone USB data paths")
         onStatus(CarPlayStatus.SelectingConfiguration)
         onStatus(CarPlayStatus.OpeningDataPaths)
@@ -1851,7 +1954,46 @@ class CarPlayController(
         )
         val connection = requireUsbManager().openDevice(device)
             ?: throw IphoneUsbException.DeviceUnavailable("Could not open the iPhone NCM connection")
-        return NcmUsbBridge.open(connection, function, onDiagnostic = ::connectionDiagnostic)
+        return NcmUsbBridge.open(
+            connection,
+            function,
+            onDiagnostic = ::connectionDiagnostic,
+            onNetworkConnection = { connected -> onNcmNetworkConnection(device, connected) },
+        ).also { bridge ->
+            bridge.onMilestone = startupTimeline::mark
+            timedNcm = bridge
+        }
+    }
+
+    /**
+     * The phone reports NetworkConnection=DISCONNECTED on descriptors we reused instead of
+     * re-enumerating: its NCM function is not usable (seen on attempts 2 and 4 of the 2026-11-29
+     * log, followed by ~7 s of waiting). Abandon this attempt and enumerate from scratch.
+     */
+    private fun onNcmNetworkConnection(device: UsbDevice, connected: Boolean) {
+        if (connected || closed || !VehiclePlatform.isEcarxIhu) return
+        val reused = reusedDescriptorsDevice ?: return
+        if (reused != device || reenumerationAttempts >= MAXIMUM_REENUMERATION_ATTEMPTS) return
+        if (phase != Phase.DATAPATHS && phase != Phase.CONTROL) return
+        if (!freshEnumerationRestart.compareAndSet(false, true)) return
+        debugLog(
+            "ERROR ncm NetworkConnection=DISCONNECTED on reused descriptors; " +
+                "abandoning this attempt and re-enumerating the iPhone",
+        )
+        // Teardown joins the status thread that invoked this callback, so it must run elsewhere.
+        Thread({
+            closeBestEffort("CSM") { csm?.close() }
+            csm = null
+            closeBestEffort("USBMUX") { mux?.close() }
+            mux = null
+            closeBestEffort("VPN/NCM") { vpnService?.detach() }
+            reusedDescriptorsDevice = null
+            mainHandler.post {
+                if (closed) return@post
+                permissionGrant.set(false)
+                beginReenumeration(device)
+            }
+        }, "ncm-fresh-enumeration").apply { isDaemon = true; start() }
     }
 
     private fun runStack(usbSession: Iap2UsbSession, ncm: NcmUsbBridge) {
@@ -1876,36 +2018,38 @@ class CarPlayController(
             onStatus(CarPlayStatus.ConnectingControl)
             val carKitClient = LockdownCarKitClient(mux)
             // Temporary lab capture, limited to accessory/authentication messages and two minutes.
-            try {
-                val relay = carKitClient.openService(pairRecord, config.label, "com.apple.syslog_relay")
-                Thread({
-                    try {
-                        relay.use {
-                            val deadline = System.nanoTime() + 120_000_000_000L
-                            val pending = StringBuilder()
-                            val relevant = Regex(" (accessoryd|ACCCarPlayService|iap2d|CarPlay)([\\[(])", RegexOption.IGNORE_CASE)
-                            while (!closed && System.nanoTime() < deadline) {
-                                val bytes = relay.recv(8192, 1000) ?: continue
-                                if (bytes.isEmpty()) break
-                                pending.append(bytes.toString(Charsets.UTF_8).replace('\u0000', '\n'))
-                                while (true) {
-                                    val end = pending.indexOf("\n")
-                                    if (end < 0) break
-                                    val line = pending.substring(0, end)
-                                    pending.delete(0, end + 1)
-                                    if (relevant.containsMatchIn(line)) debugLog("PHONE ${line.take(2000)}")
+            if (phoneSyslogCaptureEnabled()) {
+                try {
+                    val relay = carKitClient.openService(pairRecord, config.label, "com.apple.syslog_relay")
+                    Thread({
+                        try {
+                            relay.use {
+                                val deadline = System.nanoTime() + 120_000_000_000L
+                                val pending = StringBuilder()
+                                val relevant = Regex(" (accessoryd|ACCCarPlayService|iap2d|CarPlay)([\\[(])", RegexOption.IGNORE_CASE)
+                                while (!closed && System.nanoTime() < deadline) {
+                                    val bytes = relay.recv(8192, 1000) ?: continue
+                                    if (bytes.isEmpty()) break
+                                    pending.append(bytes.toString(Charsets.UTF_8).replace('\u0000', '\n'))
+                                    while (true) {
+                                        val end = pending.indexOf("\n")
+                                        if (end < 0) break
+                                        val line = pending.substring(0, end)
+                                        pending.delete(0, end + 1)
+                                        if (relevant.containsMatchIn(line)) debugLog("PHONE ${line.take(2000)}")
+                                    }
+                                    if (pending.length > 65536) pending.clear()
                                 }
-                                if (pending.length > 65536) pending.clear()
                             }
+                            debugLog("phone authentication diagnostic capture ended")
+                        } catch (error: Exception) {
+                            debugLog("phone authentication diagnostic capture ended: ${error.javaClass.simpleName}")
                         }
-                        debugLog("phone authentication diagnostic capture ended")
-                    } catch (error: Exception) {
-                        debugLog("phone authentication diagnostic capture ended: ${error.javaClass.simpleName}")
-                    }
-                }, "carplay-lab-phone-diagnostics").apply { isDaemon = true; start() }
-                debugLog("phone authentication diagnostic capture started")
-            } catch (error: Exception) {
-                debugLog("phone authentication diagnostics unavailable: ${error.message}")
+                    }, "carplay-lab-phone-diagnostics").apply { isDaemon = true; start() }
+                    debugLog("phone authentication diagnostic capture started")
+                } catch (error: Exception) {
+                    debugLog("phone authentication diagnostics unavailable: ${error.message}")
+                }
             }
             val carkit = try {
                 carKitClient.open(pairRecord, config.label)
@@ -2007,7 +2151,13 @@ class CarPlayController(
                 locationProvider = locationProvider,
                 vehicleStatusProvider = vehicleStatusProvider,
                 onIncoming = ::onRouteFrame,
-                onProgress = { message -> debugLog("wired $message") },
+                onProgress = { message ->
+                    debugLog("wired $message")
+                    if (config.ncmPacketFilterAfterStartSession && message.startsWith("iap2 tx=0x4301")) {
+                        Thread({ runCatching { ncm.setEthernetPacketFilter(config.ncmPacketFilterValue) } },
+                            "ncm-packet-filter").apply { isDaemon = true; start() }
+                    }
+                },
             )
             onStatus(
                 when (result.terminal) {
@@ -2025,14 +2175,32 @@ class CarPlayController(
         }
     }
 
-    private fun pairNewRecord(client: LockdownPairingClient): LockdownPairRecord =
-        client.pair(
-            label = config.label,
-            hostId = hostId,
-            systemBuid = systemBuid,
-            totalTimeoutMillis = PAIR_TIMEOUT_MILLIS,
-            isCancelled = { closed },
-        ).pairRecord.also(savePairRecord)
+    private fun pairNewRecord(client: LockdownPairingClient): LockdownPairRecord {
+        val unlockDeadline = System.nanoTime() + UNLOCK_WAIT_MILLIS * 1_000_000L
+        while (true) {
+            try {
+                return client.pair(
+                    label = config.label,
+                    hostId = hostId,
+                    systemBuid = systemBuid,
+                    totalTimeoutMillis = PAIR_TIMEOUT_MILLIS,
+                    isCancelled = { closed },
+                ).pairRecord.also(savePairRecord)
+            } catch (error: LockdownPairingException.PasswordProtected) {
+                // A locked phone cannot be paired. Ask the driver to unlock it and keep trying
+                // once a second instead of failing the whole attempt.
+                if (!VehiclePlatform.isEcarxIhu || closed || System.nanoTime() >= unlockDeadline) throw error
+                debugLog("wired iPhone is locked (PasswordProtected); waiting for unlock")
+                onStatus(CarPlayStatus.WaitingForIphoneUnlock)
+                try {
+                    Thread.sleep(UNLOCK_RETRY_MILLIS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw error
+                }
+            }
+        }
+    }
 
     private fun rejectedPairRecordError(error: Throwable): String? {
         var cause: Throwable? = error
@@ -2052,17 +2220,19 @@ class CarPlayController(
     private fun startWirelessHotspot(generation: Int): WirelessHotspotInfo {
         val readyDeadline = System.nanoTime() + WirelessStartupPolicy.HOTSPOT_READY_MILLIS * 1_000_000
         val hotspotMode = config.wirelessHotspotMode
-        if (com.shilapi.xcertplay.network.CarHotspotSettings.shouldEnable(
-                appContext, config.transport == CarPlayTransport.WIRELESS, hotspotMode,
-            )
+        val wireless = config.transport == CarPlayTransport.WIRELESS
+        if (com.shilapi.xcertplay.network.CarHotspotSettings.shouldEnable(appContext, wireless, hotspotMode) ||
+            (config.ensureCarHotspot && wireless && hotspotMode == WirelessHotspotMode.MANUAL)
         ) {
-            val result = com.shilapi.xcertplay.network.CarHotspotTethering.enable(
-                appContext,
-                isCancelled = { isStaleWirelessRun(generation) ||
-                    !com.shilapi.xcertplay.network.CarHotspotSettings.enabled(appContext) },
-                timeoutMillis = ((readyDeadline - System.nanoTime()) / 1_000_000).coerceAtLeast(1),
-                log = { debugLog("generation=$generation atNs=${System.nanoTime()} $it; awaiting hotspot interface") },
-            )
+            val result = com.shilapi.xcertplay.privileged.HotspotOwnership.startHotspot(appContext) {
+                com.shilapi.xcertplay.network.CarHotspotTethering.enable(
+                    appContext,
+                    isCancelled = { isStaleWirelessRun(generation) ||
+                        !(config.ensureCarHotspot || com.shilapi.xcertplay.network.CarHotspotSettings.enabled(appContext)) },
+                    timeoutMillis = ((readyDeadline - System.nanoTime()) / 1_000_000).coerceAtLeast(1),
+                    log = { debugLog("generation=$generation atNs=${System.nanoTime()} $it; awaiting hotspot interface") },
+                )
+            }
             val manualFallback = result == com.shilapi.xcertplay.network.CarHotspotTethering.Result.UNSUPPORTED &&
                 com.shilapi.xcertplay.network.CarHotspotStatus.isEnabled(appContext) == null
             if (result != com.shilapi.xcertplay.network.CarHotspotTethering.Result.READY && !manualFallback) {
@@ -2102,6 +2272,11 @@ class CarPlayController(
                 security = config.manualHotspotSecurity,
                 onDiagnostic = { debugLog("generation=$generation $it") },
                 isCancelled = { isStaleWirelessRun(generation) },
+                channelProbe = channelProbe,
+                bssidProbe = bssidProbe,
+                alreadyServing = VehiclePlatform.isEcarxIhu &&
+                    com.shilapi.xcertplay.network.CarHotspotStatus.isEnabled(appContext) == true &&
+                    !com.shilapi.xcertplay.privileged.HotspotOwnership.owned,
             )
         }
         synchronized(wirelessResourceLock) {
@@ -2141,18 +2316,7 @@ class CarPlayController(
             return bonded.firstOrNull { it.address.equals(selected, ignoreCase = true) }
                 ?: throw IOException("The selected iPhone is no longer paired. Choose it again in LivanPlay.")
         }
-        val phones = bonded.map { device ->
-            BondedPhone(
-                device.address,
-                device.name,
-                // Cached SDP records only; fetchUuidsWithSdp would disturb the live link.
-                try {
-                    device.uuids.orEmpty().mapTo(mutableSetOf()) { it.toString() }
-                } catch (_: SecurityException) {
-                    emptySet()
-                },
-            )
-        }
+        val phones = bonded.map { it.toBondedPhone() }
         val iPhoneAddresses = wirelessIphoneCandidates(phones, VehiclePlatform.isEcarxIhu).mapTo(mutableSetOf()) { it.address }
         val iPhones = bonded.filter { it.address in iPhoneAddresses }
         val directlyConnectedIPhones = iPhones.filter(::isBluetoothDeviceConnected)
@@ -2171,6 +2335,12 @@ class CarPlayController(
         }
         if (connectedIPhones.size == 1) return connectedIPhones.single()
         if (connectedIPhones.size > 1) {
+            if (VehiclePlatform.isEcarxIhu) {
+                val addresses = connectedIPhones.mapTo(mutableSetOf()) { it.address }
+                uniqueIap2Phone(phones.filter { it.address in addresses })?.let { chosen ->
+                    connectedIPhones.firstOrNull { it.address == chosen.address }?.let { return it }
+                }
+            }
             throw IOException(
                 "Multiple connected iPhones found: " +
                     connectedIPhones.joinToString { "${it.name ?: "iPhone"} (${it.address})" },
@@ -2178,6 +2348,13 @@ class CarPlayController(
         }
         if (iPhones.size == 1) return iPhones.single()
         if (iPhones.size > 1) {
+            if (VehiclePlatform.isEcarxIhu) {
+                // A name match alone is weak; a single device with the iAP2 service record is the iPhone.
+                val addresses = iPhones.mapTo(mutableSetOf()) { it.address }
+                uniqueIap2Phone(phones.filter { it.address in addresses })?.let { chosen ->
+                    iPhones.firstOrNull { it.address == chosen.address }?.let { return it }
+                }
+            }
             throw IOException(
                 "Multiple bonded iPhones found and none is currently connected; " +
                     "connect one iPhone and retry",
@@ -2521,6 +2698,10 @@ class CarPlayController(
     }
 
     private fun fail(error: Throwable, generation: Int? = null) {
+        if (freshEnumerationRestart.get() && config.transport == CarPlayTransport.WIRED) {
+            debugLog("wired attempt abandoned for fresh enumeration: ${error.message ?: error.javaClass.simpleName}")
+            return
+        }
         synchronized(wirelessResourceLock) {
             if (closed || generation != null && generation != wirelessGeneration.get()) return
             val wireless = config.transport == CarPlayTransport.WIRELESS
@@ -2536,7 +2717,32 @@ class CarPlayController(
         }
     }
 
+    private fun phoneSyslogCaptureEnabled(): Boolean =
+        config.capturePhoneSyslog &&
+            (appContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    private fun beginStartupTiming(wireless: Boolean) {
+        gcBlockingMillisAtStart = blockingGcMillis()
+        timedNcm = null
+        startupTimeline.begin(wireless)
+    }
+
+    private fun blockingGcMillis(): Long =
+        runCatching { android.os.Debug.getRuntimeStat("art.gc.blocking-gc-time").toLong() }.getOrDefault(0L)
+
+    /** Logs the single STARTUP_TIMING line for this attempt when its first video frame is rendered. */
+    private fun emitStartupTiming() {
+        val line = startupTimeline.takeLine(
+            buildMap {
+                put("gcBlockMs", (blockingGcMillis() - gcBlockingMillisAtStart).toString())
+                timedNcm?.let { put("ncmProbeDrops", it.probeDrops.toString()) }
+            },
+        ) ?: return
+        debugLog(line)
+    }
+
     private fun debugLog(message: String) {
+        startupTimeline.onLog(message)
         Log.i(IphoneCarPlayConfiguration.TAG, message)
         try {
             uiListener?.onDebugLog(message)
@@ -2620,6 +2826,8 @@ class CarPlayController(
             "STEP usb/config: selecting the iPhone CarPlay configuration"
         CarPlayStatus.OpeningDataPaths ->
             "STEP usb/data: opening iAP2 and NCM USB data paths"
+        CarPlayStatus.WaitingForIphoneUnlock ->
+            "STEP iphone/unlock: the iPhone is locked; waiting for the driver to unlock it"
         CarPlayStatus.Pairing ->
             "STEP lockdown/pair: loading or creating the pairing record"
         CarPlayStatus.ConnectingControl ->
@@ -2654,6 +2862,9 @@ class CarPlayController(
         private const val WIRELESS_HANDOFF_TIMEOUT_MILLIS = 45_000L
         private const val RFCOMM_CONNECT_TIMEOUT_MILLIS = 15_000L
         private const val MAXIMUM_REENUMERATION_ATTEMPTS = 2
+        private const val UNLOCK_RETRY_MILLIS = 1_000L
+        private const val WIRELESS_FUTURE_TIMEOUT_MILLIS = 60_000L
+        private const val UNLOCK_WAIT_MILLIS = 60_000L
         private const val EXECUTOR_CLOSE_TIMEOUT_MILLIS = 2_000L
         private const val ADAPTER_ADDRESS_PLACEHOLDER = "02:00:00:00:00:00"
         private val BLUETOOTH_ADDRESS = Regex("^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")

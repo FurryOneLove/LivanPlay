@@ -13,7 +13,10 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
-/** Uses the car's saved hotspot configuration. This never stops or reconfigures the hotspot. */
+/**
+ * Uses the car's saved hotspot configuration and never reconfigures it. [enable] starts the hotspot;
+ * [disable] stops it and is meant only for a hotspot this app started (see HotspotOwnership).
+ */
 object CarHotspotTethering {
     private val startupLock = ReentrantLock()
     enum class Result(val diagnostic: String) {
@@ -25,7 +28,82 @@ object CarHotspotTethering {
         CANCELLED("Hotspot startup was cancelled"),
     }
 
+    enum class DisableResult(val diagnostic: String) {
+        OFF("Car hotspot is off"),
+        PERMISSION_REQUIRED("Hotspot control permission is missing"),
+        UNSUPPORTED("This firmware does not support stopping the hotspot"),
+        FAILED("The car could not stop its hotspot"),
+        TIMED_OUT("Timed out waiting for the car hotspot to stop"),
+    }
+
     fun permitted(context: Context): Boolean = Settings.System.canWrite(context)
+
+    /** Blocking. Stops the Wi-Fi tether (type 0) through the hidden connectivity API; needs WRITE_SETTINGS. */
+    fun disable(
+        context: Context,
+        timeoutMillis: Long = 8_000L,
+        log: (String) -> Unit = {},
+    ): DisableResult = disable(
+        timeoutMillis,
+        canWrite = { permitted(context) },
+        isEnabled = { CarHotspotStatus.isEnabled(context) },
+        stop = {
+            val manager = context.getSystemService(ConnectivityManager::class.java)
+                ?: throw NoSuchMethodException("Connectivity manager unavailable")
+            try {
+                ConnectivityManager::class.java.getMethod("stopTethering", Int::class.javaPrimitiveType)
+                    .invoke(manager, 0)
+            } catch (_: NoSuchMethodException) {
+                val service = ConnectivityManager::class.java.getDeclaredField("mService")
+                    .apply { isAccessible = true }.get(manager)
+                    ?: throw NoSuchMethodException("Connectivity service unavailable")
+                service.javaClass.getMethod("stopTethering", Int::class.javaPrimitiveType, String::class.java)
+                    .invoke(service, 0, context.packageName)
+            }
+        },
+    ).also { log("car hotspot disable: ${it.diagnostic}") }
+
+    internal fun disable(
+        timeoutMillis: Long,
+        canWrite: () -> Boolean,
+        isEnabled: () -> Boolean?,
+        stop: () -> Unit,
+    ): DisableResult {
+        val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
+        try {
+            if (!startupLock.tryLock(timeoutMillis, TimeUnit.MILLISECONDS)) return DisableResult.TIMED_OUT
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return DisableResult.FAILED
+        }
+        try {
+            if (isEnabled() == false) return DisableResult.OFF
+            if (!canWrite()) return DisableResult.PERMISSION_REQUIRED
+            try {
+                stop()
+            } catch (error: Exception) {
+                val cause = (error as? InvocationTargetException)?.targetException ?: error
+                return when {
+                    cause is SecurityException -> DisableResult.PERMISSION_REQUIRED
+                    error is ReflectiveOperationException && error !is InvocationTargetException -> DisableResult.UNSUPPORTED
+                    else -> DisableResult.FAILED
+                }
+            }
+            while (true) {
+                if (isEnabled() == false) return DisableResult.OFF
+                val remaining = (deadline - System.nanoTime()) / 1_000_000L
+                if (remaining <= 0) return DisableResult.TIMED_OUT
+                try {
+                    Thread.sleep(minOf(250L, remaining))
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return DisableResult.FAILED
+                }
+            }
+        } finally {
+            startupLock.unlock()
+        }
+    }
 
     /** Blocking; serialize startup and connection requests, checking cancellation after acquiring the lock. */
     fun enable(

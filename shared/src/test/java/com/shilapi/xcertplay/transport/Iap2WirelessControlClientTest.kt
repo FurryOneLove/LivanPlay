@@ -139,6 +139,15 @@ class Iap2WirelessControlClientTest {
         assertTrue(0x4300 in u16Values(parameters.single { it.id == 7 }.payload))
     }
 
+    @Test fun interfaceMacBecomesTheBssidInTheWifiConfiguration() {
+        val bssid = com.shilapi.xcertplay.network.HotspotInterfaceBssid.toBytes("0a:1B:2c:3D:4e:5F")
+        val frame = Iap2WirelessControlClient.accessoryWiFiConfiguration(endpoint(bssid))
+        assertArrayEquals(
+            byteArrayOf(0x0a, 0x1b, 0x2c, 0x3d, 0x4e, 0x5f),
+            parameters(frame.payload).single { it.id == 0 }.payload,
+        )
+    }
+
     @Test fun apHintIsEncodedOnlyInWifiConfigurationAndDoesNotChangeReceiverStartIdentity() {
         val ap = byteArrayOf(0x02, 0x11, 0x22, 0x33, 0x44, 0x55)
         val configured = endpoint(ap)

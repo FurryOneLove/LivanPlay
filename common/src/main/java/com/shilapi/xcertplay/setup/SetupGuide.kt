@@ -10,7 +10,7 @@ object SetupGuide {
     const val STEP_DONE = 3
     const val STEP_COUNT = 4
 
-    enum class Feature { AUTO_CONNECT, LOCATION }
+    enum class Feature { AUTO_CONNECT }
 
     /** TESTED: confirmed on at least one head unit. */
     enum class Status { TESTED, EXPERIMENTAL }
@@ -20,7 +20,7 @@ object SetupGuide {
     /** Claims follow docs/COMPATIBILITY.md: community reports, not a certified support list. */
     fun features(): List<Entry> {
         fun entry(feature: Feature, status: Status, needsAdb: Boolean = false) = Entry(feature, status, needsAdb)
-        return listOf(entry(Feature.AUTO_CONNECT, Status.TESTED), entry(Feature.LOCATION, Status.TESTED))
+        return listOf(entry(Feature.AUTO_CONNECT, Status.TESTED))
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences("diplay", Context.MODE_PRIVATE)
