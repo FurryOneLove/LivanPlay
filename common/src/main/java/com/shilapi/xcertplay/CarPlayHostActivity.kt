@@ -3871,6 +3871,7 @@ class CarPlayHostActivity : ComponentActivity() {
             runOnUiThread {
                 shutdown(false, "DiPlay disconnect", completion)
                 finish()
+                releaseHotspotAfterStop()
             }
         }
         if (snapshot.width > 0 && snapshot.height > 0) {
@@ -4010,6 +4011,7 @@ class CarPlayHostActivity : ComponentActivity() {
             runOnUiThread {
                 shutdown(terminateProcess = false, reason = "DiPlay disconnect", completion = completion)
                 finish()
+                releaseHotspotAfterStop()
             }
         }
         try {
@@ -4304,6 +4306,15 @@ class CarPlayHostActivity : ComponentActivity() {
             return
         }
         startCarPlay(size)
+    }
+
+    /** The driver stopped CarPlay (Recents swipe, notification Disconnect): give back an app-owned hotspot and the Wi-Fi. */
+    private fun releaseHotspotAfterStop() {
+        if (!VehiclePlatform.isEcarxIhu) return
+        val app = applicationContext
+        Thread({
+            runCatching { HotspotOwnership.releaseIfOwnedAsync(app, "CarPlay stopped") { Log.i(TAG, it) } }
+        }, "hotspot-release-stop").start()
     }
 
     private fun reconnectAfterLoss(reason: String, failure: WirelessStartupFailure? = null) {
