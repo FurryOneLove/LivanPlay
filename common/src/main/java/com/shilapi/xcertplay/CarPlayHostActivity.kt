@@ -586,6 +586,14 @@ class CarPlayHostActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CarPlayHostPresence.created()
+        if (AutoConnectSettings.supported) {
+            CarPlayWatchService.start(this)
+            // A launch the watcher or the USB trampoline made carries the extra; any other fresh launch is the driver.
+            if (savedInstanceState == null && !intent.getBooleanExtra(AutoStart.EXTRA_AUTO_START, false)) {
+                AutoStart.userStarted(this)
+            }
+        }
         HotspotOwnership.attach(applicationContext)
         AirPlayTrace.enabled = HostSettingsMenuPolicy.isDebuggable(this) ||
             (VehiclePlatform.isEcarxIhu && NcmPacketFilterSetting.readProperty(AirPlayTrace.PROPERTY)?.trim() == "1")
@@ -1317,6 +1325,7 @@ class CarPlayHostActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        CarPlayHostPresence.destroyed()
         unregisterUsbTransportReceiver()
         cancelIphoneWait(reset = true)
         EcarxCameraState.unsubscribe(cameraListener)
@@ -3724,6 +3733,7 @@ class CarPlayHostActivity : ComponentActivity() {
                     activeAirPlaySession = session
                     if (wirelessEnabled) wirelessSessionWasActive = true
                     CarPlayBackgroundSession.active = true
+                    AutoStart.sessionActive(applicationContext)
                     reconnectAttempts = 0
                     logThemeState(ThemeModeDiagnostics.Source.SESSION_ACTIVE, resources.configuration)
                     syncAirPlayDarkMode(ThemeModeDiagnostics.Source.SESSION_ACTIVE)

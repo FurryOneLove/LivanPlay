@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_auto_connect_title">CarPlay auto-connect</string>
+    <string name="settings_auto_connect_description">CarPlay starts by itself when your iPhone is plugged in (cable) or the paired iPhone connects over Bluetooth (wireless). Swiping LivanPlay away in Recents stops CarPlay and pauses auto-connect until you unplug the iPhone or reconnect its Bluetooth.</string>
+    <string name="settings_head_unit_setup_title">Head-unit setup</string>
+    <string name="settings_head_unit_setup_done">Head-unit setup is complete: the installer is set, permissions are granted and the QDLink USB handler is off.</string>
+    <string name="settings_head_unit_setup_manual">Setup is not finished. Run these commands over adb (or press the button when a root or adb shell is available):</string>
+    <string name="settings_head_unit_setup_run">Set up automatically</string>
+    <string name="settings_head_unit_setup_recheck">Check again</string>
+    <string name="watch_notification_channel">LivanPlay watcher</string>
+    <string name="watch_notification_text">Watching for your iPhone</string>
+    <string name="watch_notification_paused">Auto-start paused after repeated failures. Open LivanPlay or reconnect the iPhone.</string>
+</resources>

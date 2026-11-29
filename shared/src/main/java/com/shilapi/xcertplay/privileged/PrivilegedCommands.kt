@@ -42,4 +42,17 @@ internal object PrivilegedCommands {
         require(operation.matches(Regex("[A-Z][A-Z0-9_]*"))) { "bad operation" }
         return "appops set $packageName $operation allow"
     }
+
+    fun disableUserPackage(packageName: String): String {
+        require(PACKAGE.matches(packageName)) { "bad package" }
+        return "pm disable-user --user 0 $packageName"
+    }
+
+    /** With [asShellUid] the command runs as uid 2000 (shell) from inside a root session. */
+    fun setInstaller(packageName: String, installer: String, asShellUid: Boolean): String {
+        require(PACKAGE.matches(packageName)) { "bad package" }
+        require(PACKAGE.matches(installer)) { "bad installer" }
+        val command = "pm set-installer $packageName $installer"
+        return if (asShellUid) "su 2000 -c ${quote(command)}" else command
+    }
 }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_auto_connect_title">الاتصال التلقائي بـ CarPlay</string>
+    <string name="settings_auto_connect_description">يبدأ CarPlay تلقائياً عند توصيل iPhone بالكابل أو عند اتصال iPhone المقترن عبر Bluetooth (لاسلكياً). إغلاق LivanPlay من قائمة التطبيقات الأخيرة يوقف CarPlay ويوقف الاتصال التلقائي مؤقتاً حتى تفصل iPhone عن USB أو تعيد اتصال Bluetooth.</string>
+    <string name="settings_head_unit_setup_title">إعداد الوحدة الرئيسية</string>
+    <string name="settings_head_unit_setup_done">اكتمل إعداد الوحدة الرئيسية: تم تعيين المثبّت ومنح الأذونات وتعطيل معالج USB الخاص بـ QDLink.</string>
+    <string name="settings_head_unit_setup_manual">لم يكتمل الإعداد. نفّذ هذه الأوامر عبر adb (أو اضغط الزر عند توفر صدفة root أو adb):</string>
+    <string name="settings_head_unit_setup_run">الإعداد تلقائياً</string>
+    <string name="settings_head_unit_setup_recheck">تحقق مرة أخرى</string>
+    <string name="watch_notification_channel">مراقب LivanPlay</string>
+    <string name="watch_notification_text">في انتظار iPhone</string>
+    <string name="watch_notification_paused">توقف البدء التلقائي بعد إخفاقات متكررة. افتح LivanPlay أو أعد توصيل iPhone.</string>
+</resources>

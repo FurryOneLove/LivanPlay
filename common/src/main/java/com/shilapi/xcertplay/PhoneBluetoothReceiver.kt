@@ -13,6 +13,11 @@ import android.util.Log
 /** Optional wake-up path for the iPhone the user selected in connection setup. */
 class PhoneBluetoothReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // On the head unit the watch service owns Bluetooth triggers; this broadcast only revives its process.
+        if (AutoConnectSettings.supported) {
+            CarPlayWatchService.start(context)
+            return
+        }
         if (intent.action != BluetoothDevice.ACTION_ACL_CONNECTED ||
             !DiPlayPreferences.connectOnPhoneBluetooth(context) ||
             CarPlayBackgroundSession.hasSession()) return

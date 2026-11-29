@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_auto_connect_title">Автопідключення CarPlay</string>
+    <string name="settings_auto_connect_description">CarPlay запускається сам, коли iPhone підключено кабелем або спарений iPhone підключається через Bluetooth (без дротів). Якщо змахнути LivanPlay зі списку недавніх, CarPlay зупиниться, а автопідключення призупиниться, доки ви не відключите iPhone від USB або не перепідключите його Bluetooth.</string>
+    <string name="settings_head_unit_setup_title">Налаштування головного пристрою</string>
+    <string name="settings_head_unit_setup_done">Налаштування головного пристрою завершено: встановлювач задано, дозволи надано, USB-обробник QDLink вимкнено.</string>
+    <string name="settings_head_unit_setup_manual">Налаштування не завершено. Виконайте ці команди через adb (або натисніть кнопку, якщо доступна оболонка root або adb):</string>
+    <string name="settings_head_unit_setup_run">Налаштувати автоматично</string>
+    <string name="settings_head_unit_setup_recheck">Перевірити знову</string>
+    <string name="watch_notification_channel">Спостерігач LivanPlay</string>
+    <string name="watch_notification_text">Очікування iPhone</string>
+    <string name="watch_notification_paused">Автозапуск призупинено після повторних збоїв. Відкрийте LivanPlay або перепідключіть iPhone.</string>
+</resources>

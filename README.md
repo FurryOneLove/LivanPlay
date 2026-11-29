@@ -20,10 +20,11 @@ This is not an Apple-certified accessory. Compatibility with every iPhone and iO
 ## Head-unit notes
 
 - **USB permission.** When the iPhone is plugged in, Android asks which app handles it. Choose LivanPlay and **Always**; other system dialogs on this head unit can open underneath the app.
-- **Local VPN.** The wired link runs through a local VPN that never leaves the car. The firmware has no VPN consent dialog, so LivanPlay approves it through network ADB. If ADB is off, run once from a computer:
-  `adb shell appops set ru.who.livanplay ACTIVATE_VPN allow`
-- **QDLink.** The stock QDLink app also grabs an iPhone over USB. Disable it before using wired CarPlay:
-  `adb shell pm disable-user --user 0 com.neusoft.ssp.ces.c4.car.assistant`
+- **Automatic setup.** LivanPlay runs the one-time head-unit setup itself after each install and boot, when root or network ADB is available: it sets the package installer (so the car's CarService does not crash on an app without one), grants the VPN, microphone and DUMP permissions, and disables the QDLink USB handler. The commands below are only a fallback; Settings → Permissions and help lists the ones still missing, with a "Set up automatically" and a "Check again" button.
+- **Local VPN.** The wired link runs through a local VPN that never leaves the car. The firmware has no VPN consent dialog, so LivanPlay approves it through network ADB. Fallback, if it could not: `adb shell appops set ru.who.livanplay ACTIVATE_VPN allow`
+- **QDLink.** The stock QDLink app also grabs an iPhone over USB. Fallback, if automatic setup could not disable it: `adb shell pm disable-user --user 0 com.neusoft.ssp.ces.c4.car.assistant`
+- **Installer.** After an update the package has no installer again. Fallback: `adb shell su 2000 -c 'pm set-installer ru.who.livanplay com.android.shell'` (it always prints `Success`; check with `pm list packages -i`).
+- **CarPlay auto-connect.** LivanPlay starts with the head unit and watches passively for the paired iPhone. With **CarPlay auto-connect** on (the default), CarPlay starts by itself when the iPhone is on the cable or connects over Bluetooth; the cable wins. Swiping LivanPlay away in Recents is the emergency stop: CarPlay stops and does not relaunch until the iPhone is unplugged or its Bluetooth reconnects. After three automatic launches in 15 minutes that never reach a live session, auto-start pauses. The watcher never switches the hotspot on; only a real wireless attempt does.
 - **Wireless.** Turn Bluetooth on, pair the iPhone with the head unit, switch the head unit's Wi-Fi hotspot on, and save the hotspot's exact name and password in **Settings → Connection setup**. Android 9 does not let an app read them, so a typo fails silently.
 - **Route guidance.** LivanPlay publishes CarPlay's next maneuver, distances, remaining time and road as a generic broadcast, `ru.who.livanplay.ROUTE_GUIDANCE`, that any app can receive at runtime; apps such as LivanDim adapt to it. Nothing is sent while CarPlay has no route, and nothing is addressed to a particular app. See [the contract](docs/ROUTE_GUIDANCE_BROADCAST.md).
 

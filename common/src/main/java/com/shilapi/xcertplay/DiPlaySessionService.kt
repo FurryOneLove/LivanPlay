@@ -18,6 +18,7 @@ class DiPlaySessionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            AutoStart.manualStop(applicationContext, "notification disconnect")
             CarPlayBackgroundSession.stop()
             stopSelf()
             return START_NOT_STICKY
@@ -55,6 +56,7 @@ class DiPlaySessionService : Service() {
         return START_NOT_STICKY
     }
     override fun onTaskRemoved(rootIntent: Intent?) {
+        AutoStart.manualStop(applicationContext, "session task removed")
         CarPlayBackgroundSession.stop()
         stopSelf()
     }

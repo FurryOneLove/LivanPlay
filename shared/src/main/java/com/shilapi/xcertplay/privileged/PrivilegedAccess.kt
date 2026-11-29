@@ -72,6 +72,9 @@ class PrivilegedAccess internal constructor(
 
     fun acquire(mayPrompt: Boolean): PrivilegedShell? = acquireRoot(mayPrompt) ?: openAdb(mayPrompt)
 
+    /** ADB only: the fallback when root cannot do something. Same prompt rules as [acquire]. */
+    fun acquireAdb(mayPrompt: Boolean): PrivilegedShell? = openAdb(mayPrompt)
+
     /** Root only: for work that ADB cannot do (reading the hotspot password). Same prompt rules as [acquire]. */
     fun acquireRoot(mayPrompt: Boolean): PrivilegedShell? {
         if (rootIsOpen()) openRoot()?.let { return remember(it) }

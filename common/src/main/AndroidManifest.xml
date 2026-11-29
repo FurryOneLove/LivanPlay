@@ -70,6 +70,16 @@
             android:screenOrientation="fullSensor"
             android:theme="@style/Theme.Xcertplay"
             android:windowSoftInputMode="adjustResize">
+        </activity>
+
+        <!-- Takes the USB attach of the iPhone and forwards it to the host, so the head unit can decline an unwanted launch. -->
+        <activity
+            android:name="com.shilapi.xcertplay.UsbAttachActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
             </intent-filter>
@@ -77,6 +87,12 @@
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/usb_device_filter" />
         </activity>
+
+        <!-- ECARX head units: passive watcher for the paired iPhone; it never opens a link itself. -->
+        <service
+            android:name="com.shilapi.xcertplay.CarPlayWatchService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
 
 
         <activity
@@ -126,6 +142,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

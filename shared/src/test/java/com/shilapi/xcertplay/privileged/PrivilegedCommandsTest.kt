@@ -48,4 +48,21 @@ class PrivilegedCommandsTest {
         try { PrivilegedCommands.grantPermission("a.b", "x;y"); throw AssertionError() } catch (_: IllegalArgumentException) {}
         try { PrivilegedCommands.appOpsAllow("a.b", "lower"); throw AssertionError() } catch (_: IllegalArgumentException) {}
     }
+
+    @Test fun disableUserAndInstallerCommands() {
+        assertEquals("pm disable-user --user 0 com.neusoft.ssp.ces.c4.car.assistant",
+            PrivilegedCommands.disableUserPackage("com.neusoft.ssp.ces.c4.car.assistant"))
+        assertEquals("pm set-installer ru.who.livanplay com.android.shell",
+            PrivilegedCommands.setInstaller("ru.who.livanplay", "com.android.shell", false))
+        assertEquals("su 2000 -c 'pm set-installer ru.who.livanplay com.android.shell'",
+            PrivilegedCommands.setInstaller("ru.who.livanplay", "com.android.shell", true))
+    }
+
+    @Test fun disableUserAndInstallerRejectInjection() {
+        for (bad in listOf("a b", "a.b;reboot", "'x'.y", "")) {
+            try { PrivilegedCommands.disableUserPackage(bad); throw AssertionError(bad) } catch (_: IllegalArgumentException) {}
+            try { PrivilegedCommands.setInstaller(bad, "a.b", true); throw AssertionError(bad) } catch (_: IllegalArgumentException) {}
+            try { PrivilegedCommands.setInstaller("a.b", bad, true); throw AssertionError(bad) } catch (_: IllegalArgumentException) {}
+        }
+    }
 }

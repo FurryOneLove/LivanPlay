@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_auto_connect_title">Conexión automática de CarPlay</string>
+    <string name="settings_auto_connect_description">CarPlay se inicia solo cuando el iPhone está conectado por cable o cuando el iPhone emparejado se conecta por Bluetooth (inalámbrico). Si cierras LivanPlay en Recientes, CarPlay se detiene y la conexión automática queda en pausa hasta que desconectes el iPhone del USB o vuelvas a conectar su Bluetooth.</string>
+    <string name="settings_head_unit_setup_title">Configuración de la unidad principal</string>
+    <string name="settings_head_unit_setup_done">La configuración de la unidad principal está completa: el instalador está definido, los permisos concedidos y el controlador USB de QDLink desactivado.</string>
+    <string name="settings_head_unit_setup_manual">La configuración no está terminada. Ejecuta estos comandos por adb (o pulsa el botón si hay un shell root o adb disponible):</string>
+    <string name="settings_head_unit_setup_run">Configurar automáticamente</string>
+    <string name="settings_head_unit_setup_recheck">Comprobar de nuevo</string>
+    <string name="watch_notification_channel">Vigilante de LivanPlay</string>
+    <string name="watch_notification_text">Esperando tu iPhone</string>
+    <string name="watch_notification_paused">Inicio automático en pausa tras varios fallos. Abre LivanPlay o vuelve a conectar el iPhone.</string>
+</resources>

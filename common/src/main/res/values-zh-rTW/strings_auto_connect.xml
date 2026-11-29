@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_auto_connect_title">CarPlay 自動連線</string>
+    <string name="settings_auto_connect_description">插上 iPhone 傳輸線（有線）或已配對的 iPhone 透過藍牙連線（無線）時，CarPlay 會自動啟動。在最近使用的項目中滑掉 LivanPlay 會停止 CarPlay，並暫停自動連線，直到您拔下 iPhone 的 USB 線或重新連接其藍牙。</string>
+    <string name="settings_head_unit_setup_title">車機設定</string>
+    <string name="settings_head_unit_setup_done">車機設定已完成：安裝來源已設定，權限已授予，QDLink 的 USB 處理已關閉。</string>
+    <string name="settings_head_unit_setup_manual">設定尚未完成。請透過 adb 執行以下指令（或在有 root 或 adb 殼層時點選按鈕）：</string>
+    <string name="settings_head_unit_setup_run">自動設定</string>
+    <string name="settings_head_unit_setup_recheck">重新檢查</string>
+    <string name="watch_notification_channel">LivanPlay 監視器</string>
+    <string name="watch_notification_text">正在等待 iPhone</string>
+    <string name="watch_notification_paused">多次失敗後已暫停自動啟動。請開啟 LivanPlay 或重新連接 iPhone。</string>
+</resources>

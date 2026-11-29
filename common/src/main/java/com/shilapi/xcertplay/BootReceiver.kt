@@ -8,6 +8,13 @@ import android.util.Log
 /** Starts the CarPlay host after boot when the user has enabled the startup option. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // The head unit always watches for the iPhone; the update also re-checks its setup, since it resets the installer.
+        if (AutoConnectSettings.supported) {
+            if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                CarPlayWatchService.start(context, runSetup = true)
+            }
+            return
+        }
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         val launchEnabled = AirPlayPersistence.loadAutoStartOnBoot(context)
         StartupDiagnosticSnapshot.received(context, launchEnabled)

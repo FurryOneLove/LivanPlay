@@ -4,6 +4,7 @@ import android.content.Context
 import com.shilapi.xcertplay.airplay.AirPlayIdentity
 import com.shilapi.xcertplay.mfi.LocalMfiAuthenticationClient
 import com.shilapi.xcertplay.orchestration.MfiTarget
+import com.shilapi.xcertplay.platform.VehiclePlatform
 import java.io.File
 import java.security.MessageDigest
 
@@ -83,5 +84,28 @@ internal object DiPlayPreferences {
     fun connectOnPhoneBluetooth(context: Context) = prefs(context).getBoolean("connect_on_phone_bluetooth", false)
     fun saveConnectOnPhoneBluetooth(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean("connect_on_phone_bluetooth", value).apply()
+    }
+}
+
+/**
+ * The single "CarPlay auto-connect" switch of the ECARX head units: CarPlay starts by itself when the
+ * iPhone is on the cable or the paired iPhone shows up over Bluetooth. Everything around it (the watch
+ * service, the USB trampoline policy, the simplified settings) exists only where [supported].
+ */
+internal object AutoConnectSettings {
+    private const val KEY = "carplay_auto_connect"
+
+    @androidx.annotation.VisibleForTesting
+    @Volatile var supportedOverride: Boolean? = null
+
+    val supported: Boolean get() = supportedOverride ?: VehiclePlatform.isEcarxIhu
+
+    private fun prefs(context: Context) = context.getSharedPreferences("diplay", Context.MODE_PRIVATE)
+
+    /** Default on for the head unit; the old per-trigger options are ignored there. */
+    fun enabled(context: Context): Boolean = supported && prefs(context).getBoolean(KEY, true)
+
+    fun save(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY, value).apply()
     }
 }
