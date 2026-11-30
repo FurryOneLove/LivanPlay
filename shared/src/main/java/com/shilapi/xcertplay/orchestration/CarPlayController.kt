@@ -2367,6 +2367,9 @@ class CarPlayController(
     }
 
     private fun connectBluetoothSocket(socket: BluetoothSocket, address: String) {
+        // On the head unit the host only starts wireless once the iPhone is connected over Bluetooth, so a
+        // connect that takes longer than this is a stuck link, not a phone that is out of range.
+        val timeoutMillis = if (VehiclePlatform.isEcarxIhu) RFCOMM_CONNECT_TIMEOUT_IHU_MILLIS else RFCOMM_CONNECT_TIMEOUT_MILLIS
         val result = AtomicReference<Throwable?>()
         val connected = CountDownLatch(1)
         Thread(
@@ -2385,7 +2388,7 @@ class CarPlayController(
             start()
         }
         val completed = try {
-            connected.await(RFCOMM_CONNECT_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+            connected.await(timeoutMillis, TimeUnit.MILLISECONDS)
         } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
             runCatching { socket.close() }
@@ -2394,11 +2397,11 @@ class CarPlayController(
         if (!completed) {
             debugLog(
                 "wireless RFCOMM connect timed out after " +
-                    "${RFCOMM_CONNECT_TIMEOUT_MILLIS}ms address=$address",
+                    "${timeoutMillis}ms address=$address",
             )
             runCatching { socket.close() }
             throw IOException(
-                "Timed out after ${RFCOMM_CONNECT_TIMEOUT_MILLIS}ms connecting RFCOMM to $address",
+                "Timed out after ${timeoutMillis}ms connecting RFCOMM to $address",
             )
         }
         when (val failure = result.get()) {
@@ -2861,6 +2864,7 @@ class CarPlayController(
         private const val DEVICE_AVAILABILITY_POLL_INTERVAL_MILLIS = 2_000L
         private const val WIRELESS_HANDOFF_TIMEOUT_MILLIS = 45_000L
         private const val RFCOMM_CONNECT_TIMEOUT_MILLIS = 15_000L
+        private const val RFCOMM_CONNECT_TIMEOUT_IHU_MILLIS = 5_000L
         private const val MAXIMUM_REENUMERATION_ATTEMPTS = 2
         private const val UNLOCK_RETRY_MILLIS = 1_000L
         private const val WIRELESS_FUTURE_TIMEOUT_MILLIS = 60_000L

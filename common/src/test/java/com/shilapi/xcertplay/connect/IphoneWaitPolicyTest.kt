@@ -125,4 +125,61 @@ class IphoneWaitPolicyTest {
         assertEquals(Action.KEEP_WAITING, policy.onDeviceConnected("AA:BB:CC:DD:EE:FF", target))
         assertEquals(Action.KEEP_WAITING, policy.onPoll(Poll.CONNECTED, 0))
     }
+
+    @Test fun connectedLinkStartsAtOnce() {
+        val policy = IphoneWaitPolicy()
+        assertEquals(IphoneWaitPolicy.StartDecision.START, policy.decideStart(Poll.CONNECTED))
+        assertFalse(policy.waiting)
+    }
+
+    @Test fun notConnectedLinkWaitsWithoutAnAttempt() {
+        val policy = IphoneWaitPolicy()
+        assertEquals(IphoneWaitPolicy.StartDecision.WAIT, policy.decideStart(Poll.NOT_CONNECTED))
+        assertEquals(IphoneWaitPolicy.StartDecision.WAIT, policy.decideStart(Poll.NOT_CONNECTED))
+        assertEquals(0, policy.consecutiveUnreachable)
+    }
+
+    @Test fun unreadableLinkTriesOnceThenWaits() {
+        val policy = IphoneWaitPolicy()
+        assertEquals(IphoneWaitPolicy.StartDecision.START_ONCE, policy.decideStart(Poll.UNAVAILABLE))
+        assertEquals(IphoneWaitPolicy.StartDecision.WAIT, policy.decideStart(Poll.UNAVAILABLE))
+    }
+
+    @Test fun unreadableLinkOneUnreachableResultEntersWait() {
+        val policy = IphoneWaitPolicy()
+        policy.decideStart(Poll.UNAVAILABLE)
+        assertEquals(Action.ENTER_WAIT, policy.onFailure(Failure.IPHONE_UNREACHABLE, 0))
+        assertTrue(policy.waiting)
+    }
+
+    @Test fun unreadableAttemptIsGivenAgainAfterTheWaitFallback() {
+        val policy = IphoneWaitPolicy()
+        policy.decideStart(Poll.UNAVAILABLE)
+        policy.onFailure(Failure.IPHONE_UNREACHABLE, 0)
+        assertEquals(Action.FULL_RETRY_FALLBACK, policy.onPoll(Poll.UNAVAILABLE, 180_000))
+        assertEquals(IphoneWaitPolicy.StartDecision.START_ONCE, policy.decideStart(Poll.UNAVAILABLE))
+    }
+
+    @Test fun connectedLinkDoesNotSpendTheUnreadableAttemptAndNeedsTwoFailures() {
+        val policy = IphoneWaitPolicy()
+        policy.decideStart(Poll.UNAVAILABLE)
+        policy.decideStart(Poll.CONNECTED)
+        assertEquals(Action.NORMAL_RETRY, policy.onFailure(Failure.IPHONE_UNREACHABLE, 0))
+        assertEquals(IphoneWaitPolicy.StartDecision.START_ONCE, policy.decideStart(Poll.UNAVAILABLE))
+    }
+
+    @Test fun directWaitWakesWhenTheLinkComesUp() {
+        val policy = IphoneWaitPolicy()
+        policy.enterWaitDirectly(Poll.NOT_CONNECTED, 0)
+        assertTrue(policy.waiting)
+        assertEquals(Action.KEEP_WAITING, policy.onPoll(Poll.NOT_CONNECTED, 30_000))
+        assertEquals(Action.RETRY_NOW, policy.onPoll(Poll.CONNECTED, 60_000))
+        assertFalse(policy.waiting)
+    }
+
+    @Test fun directWaitWakesOnAclEvent() {
+        val policy = IphoneWaitPolicy()
+        policy.enterWaitDirectly(Poll.NOT_CONNECTED, 0)
+        assertEquals(Action.RETRY_NOW, policy.onDeviceConnected("aa:bb:cc:dd:ee:ff", target))
+    }
 }

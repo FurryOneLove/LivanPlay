@@ -594,6 +594,9 @@ class CarPlayHostActivity : ComponentActivity() {
             CarPlayWatchService.start(this)
             // A launch the watcher or the USB trampoline made carries the extra; any other fresh launch is the driver.
             autoStartLaunch = savedInstanceState == null && intent.getBooleanExtra(AutoStart.EXTRA_AUTO_START, false)
+            // The watcher launches for wireless only on a Bluetooth-connected edge (ACL event or a connected poll),
+            // and the link flag can lag that event: the first wireless start of this launch needs no new probe.
+            if (autoStartLaunch && VehiclePlatform.isEcarxIhu) wirelessLinkConfirmedByEvent = true
             if (savedInstanceState == null && !autoStartLaunch) {
                 AutoStart.userStarted(this)
             }
@@ -4319,7 +4322,53 @@ class CarPlayHostActivity : ComponentActivity() {
         ) {
             return
         }
+        if (!wirelessLinkReady()) return
         startCarPlay(size)
+    }
+
+    /** Set by an ACL / profile "connected" event that ended the wait: the next gate needs no probe. */
+    private var wirelessLinkConfirmedByEvent = false
+    private var wirelessGateInFlight = false
+
+    /**
+     * On the head unit a wireless start (hotspot on, RFCOMM paging) only runs while the target iPhone is
+     * connected over Bluetooth. Not connected: show the waiting panel and enter the iPhone wait without
+     * starting anything. Unreadable link state: one attempt, then wait. The probe runs off the UI thread and
+     * calls [maybeStartCarPlay] again with the verdict; true here means start now.
+     */
+    private fun wirelessLinkReady(): Boolean {
+        // A cable keeps the wired path; the transport receiver switches there.
+        if (!VehiclePlatform.isEcarxIhu || !wirelessEnabled || AutoStart.usbIphone(this) != null) {
+            wirelessLinkConfirmedByEvent = false
+            return true
+        }
+        if (wirelessLinkConfirmedByEvent) {
+            wirelessLinkConfirmedByEvent = false
+            return true
+        }
+        if (iphoneWait.waiting || wirelessGateInFlight) return false
+        wirelessGateInFlight = true
+        val targets = iphoneWaitTargets()
+        val adapter = bluetoothAdapterOrNull()
+        Thread({
+            val poll = BluetoothLinkProbe.poll(adapter, targets)
+            runOnUiThread {
+                wirelessGateInFlight = false
+                if (shuttingDown.get() || controller != null || !wirelessEnabled) return@runOnUiThread
+                when (val decision = iphoneWait.decideStart(poll)) {
+                    IphoneWaitPolicy.StartDecision.WAIT -> {
+                        appendLog("wireless start held: iPhone not connected over Bluetooth (link=$poll targets=${targets.size})")
+                        enterIphoneWaitDirectly(poll)
+                    }
+                    else -> {
+                        appendLog("wireless start allowed: link=$poll decision=$decision")
+                        wirelessLinkConfirmedByEvent = true
+                        maybeStartCarPlay()
+                    }
+                }
+            }
+        }, "wireless-link-gate").start()
+        return false
     }
 
     /** The driver stopped CarPlay (Recents swipe, notification Disconnect): give back an app-owned hotspot and the Wi-Fi. */
@@ -4421,8 +4470,18 @@ class CarPlayHostActivity : ComponentActivity() {
 
     private fun bluetoothAdapterOrNull() = getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
 
+    /** No attempt was made: the iPhone is not on Bluetooth, so wait for its link before the hotspot or any paging. */
+    private fun enterIphoneWaitDirectly(poll: IphoneWaitPolicy.Poll) {
+        iphoneWait.enterWaitDirectly(poll, android.os.SystemClock.elapsedRealtime())
+        startWaitingForIphone()
+    }
+
     private fun enterIphoneWait(reason: String) {
         appendLog("$reason; iPhone unreachable ${iphoneWait.consecutiveUnreachable} times, waiting for it instead of retrying")
+        startWaitingForIphone()
+    }
+
+    private fun startWaitingForIphone() {
         setConnectionStage(getString(R.string.waiting_for_iphone_wake))
         startupRetryButton?.visibility = View.VISIBLE
         // Give the hotspot back (only if the app switched it on) so the head unit's Wi-Fi works again.
@@ -4461,6 +4520,8 @@ class CarPlayHostActivity : ComponentActivity() {
         removeIphoneWaitHooks()
         if (shuttingDown.get() || !CarPlayBackgroundSession.isOwner(this)) return
         appendLog("iPhone wait over ($action): $why")
+        // The link event is proof enough; the profile flag may lag it. A timer fallback must probe again.
+        wirelessLinkConfirmedByEvent = action == IphoneWaitPolicy.Action.RETRY_NOW
         startupRetryBudget.manualRetry()
         startupRetryStopped = false
         reconnectAttempts = 0

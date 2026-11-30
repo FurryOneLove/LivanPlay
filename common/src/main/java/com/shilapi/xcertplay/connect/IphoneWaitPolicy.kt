@@ -10,6 +10,16 @@ class IphoneWaitPolicy {
 
     enum class Poll { CONNECTED, NOT_CONNECTED, UNAVAILABLE }
 
+    /** What to do with a wireless start request, given the Bluetooth link of the target iPhone. */
+    enum class StartDecision {
+        /** The iPhone is on Bluetooth: bring wireless up now. */
+        START,
+        /** The link state cannot be read: one attempt, and one unreachable result sends us to waiting. */
+        START_ONCE,
+        /** The iPhone is not on Bluetooth: no hotspot, no paging; wait for its link. */
+        WAIT,
+    }
+
     enum class Action {
         /** Restart on the normal backoff. */
         NORMAL_RETRY,
@@ -34,13 +44,40 @@ class IphoneWaitPolicy {
     /** The last poll; a wake needs a change to CONNECTED, so a phone that stays connected but refuses RFCOMM does not loop. */
     private var lastPoll: Poll? = null
 
+    /** The one attempt allowed while the link state is unreadable has been spent (or is running). */
+    private var unreadableAttemptTaken = false
+
+    /**
+     * Gate before any wireless bring-up (hotspot, RFCOMM paging). [poll] is the current link state of the
+     * target iPhone. A connected link starts at once; an unreadable one starts a single attempt per wait
+     * cycle; anything else waits for the link without touching the hotspot or paging.
+     */
+    fun decideStart(poll: Poll): StartDecision = when (poll) {
+        Poll.CONNECTED -> {
+            unreadableAttemptTaken = false
+            StartDecision.START
+        }
+        Poll.UNAVAILABLE ->
+            if (unreadableAttemptTaken) StartDecision.WAIT
+            else { unreadableAttemptTaken = true; StartDecision.START_ONCE }
+        Poll.NOT_CONNECTED -> StartDecision.WAIT
+    }
+
+    /** Enters the wait without a failed attempt; the ACL / profile events and the poll end it. */
+    fun enterWaitDirectly(poll: Poll, nowMillis: Long) {
+        waiting = true
+        waitingSinceMillis = nowMillis
+        lastPoll = if (poll == Poll.UNAVAILABLE) null else poll
+    }
+
     fun onFailure(kind: Failure, nowMillis: Long): Action {
         if (kind != Failure.IPHONE_UNREACHABLE) {
             reset()
             return Action.NORMAL_RETRY
         }
         consecutiveUnreachable += 1
-        if (consecutiveUnreachable < (if (phoneLeft) 1 else UNREACHABLE_BEFORE_WAIT)) return Action.NORMAL_RETRY
+        val threshold = if (phoneLeft || unreadableAttemptTaken) 1 else UNREACHABLE_BEFORE_WAIT
+        if (consecutiveUnreachable < threshold) return Action.NORMAL_RETRY
         if (!waiting) {
             waiting = true
             waitingSinceMillis = nowMillis
@@ -53,6 +90,7 @@ class IphoneWaitPolicy {
         consecutiveUnreachable = 0
         phoneLeft = false
         lastPoll = null
+        unreadableAttemptTaken = false
     }
 
     /** A wireless session that had been active ended; call after [onFailure] for the same event. */
@@ -65,6 +103,7 @@ class IphoneWaitPolicy {
         if (!waiting || address == null) return Action.KEEP_WAITING
         if (targets.none { it.equals(address, ignoreCase = true) }) return Action.KEEP_WAITING
         waiting = false
+        unreadableAttemptTaken = false
         lastPoll = Poll.CONNECTED
         return Action.RETRY_NOW
     }
@@ -76,11 +115,13 @@ class IphoneWaitPolicy {
         val waited = nowMillis - waitingSinceMillis
         if (result == Poll.CONNECTED && previous != Poll.CONNECTED) {
             waiting = false
+            unreadableAttemptTaken = false
             return Action.RETRY_NOW
         }
         val fallbackAfter = if (result == Poll.UNAVAILABLE) FALLBACK_RETRY_MILLIS else SLOW_FALLBACK_RETRY_MILLIS
         if (waited >= fallbackAfter) {
             waiting = false
+            unreadableAttemptTaken = false
             return Action.FULL_RETRY_FALLBACK
         }
         return Action.KEEP_WAITING
@@ -92,6 +133,7 @@ class IphoneWaitPolicy {
     }
 
     fun reset() {
+        unreadableAttemptTaken = false
         waiting = false
         consecutiveUnreachable = 0
         phoneLeft = false
