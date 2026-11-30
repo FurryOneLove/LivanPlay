@@ -1149,6 +1149,9 @@ class CarPlayController(
             val mfi = mfiSession?.client
                 ?: throw IOException("MFi coprocessor client is unavailable")
             val parallelRfcomm = VehiclePlatform.isEcarxIhu
+            // Retries while the phone's link is up: RFCOMM alone first, the hotspot only once it connected.
+            val rfcommFirst = parallelRfcomm && config.wirelessRfcommFirst
+            val rfcommConnected = CompletableFuture<Boolean>()
             val earlySsid = config.manualHotspotSsid
                 .takeIf { config.wirelessHotspotMode == WirelessHotspotMode.MANUAL }
             var bluetoothTarget: Pair<BluetoothDevice, String>? = null
@@ -1199,6 +1202,7 @@ class CarPlayController(
                         throw error
                     }
                     debugLog("wireless RFCOMM connected address=${device.address}")
+                    rfcommConnected.complete(true)
                     logBluetoothConnectionSnapshot(device, "after-connect")
                     if (isStaleWirelessRun(generation)) {
                         return
@@ -1294,7 +1298,11 @@ class CarPlayController(
                             }
                     }
                 } catch (error: Throwable) {
+                    rfcommConnected.complete(false)
                     handleWirelessRunFailure(error, generation)
+                } finally {
+                    // Any exit before the connect (stale run, early return) releases the hotspot wait.
+                    rfcommConnected.complete(false)
                 }
             }
             if (parallelRfcomm) {
@@ -1302,6 +1310,26 @@ class CarPlayController(
                 // identification and MFi authentication overlap with the hotspot start-up.
                 selectBluetooth()
                 Thread({ rfcommControl() }, "wireless-rfcomm-control").apply { isDaemon = true; start() }
+                if (rfcommFirst) {
+                    val connected = try {
+                        rfcommConnected.get(
+                            (config.wirelessRfcommTimeoutMillis ?: RFCOMM_CONNECT_TIMEOUT_IHU_MILLIS) +
+                                RFCOMM_FIRST_EXTRA_WAIT_MILLIS,
+                            TimeUnit.MILLISECONDS,
+                        )
+                    } catch (_: java.util.concurrent.TimeoutException) {
+                        false
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        false
+                    }
+                    if (!connected || isStaleWirelessRun(generation)) {
+                        // The RFCOMM thread reports its own failure; no hotspot was switched on for this attempt.
+                        debugLog("wireless hotspot not started: RFCOMM did not connect (rfcommFirst)")
+                        return
+                    }
+                    debugLog("wireless RFCOMM connected first; starting the hotspot now")
+                }
             }
             val hotspotInfo = startWirelessHotspot(generation)
             infoFuture.complete(hotspotInfo)
@@ -2369,7 +2397,8 @@ class CarPlayController(
     private fun connectBluetoothSocket(socket: BluetoothSocket, address: String) {
         // On the head unit the host only starts wireless once the iPhone is connected over Bluetooth, so a
         // connect that takes longer than this is a stuck link, not a phone that is out of range.
-        val timeoutMillis = if (VehiclePlatform.isEcarxIhu) RFCOMM_CONNECT_TIMEOUT_IHU_MILLIS else RFCOMM_CONNECT_TIMEOUT_MILLIS
+        val timeoutMillis = config.wirelessRfcommTimeoutMillis
+            ?: if (VehiclePlatform.isEcarxIhu) RFCOMM_CONNECT_TIMEOUT_IHU_MILLIS else RFCOMM_CONNECT_TIMEOUT_MILLIS
         val result = AtomicReference<Throwable?>()
         val connected = CountDownLatch(1)
         Thread(
@@ -2865,6 +2894,7 @@ class CarPlayController(
         private const val WIRELESS_HANDOFF_TIMEOUT_MILLIS = 45_000L
         private const val RFCOMM_CONNECT_TIMEOUT_MILLIS = 15_000L
         private const val RFCOMM_CONNECT_TIMEOUT_IHU_MILLIS = 5_000L
+        private const val RFCOMM_FIRST_EXTRA_WAIT_MILLIS = 10_000L
         private const val MAXIMUM_REENUMERATION_ATTEMPTS = 2
         private const val UNLOCK_RETRY_MILLIS = 1_000L
         private const val WIRELESS_FUTURE_TIMEOUT_MILLIS = 60_000L

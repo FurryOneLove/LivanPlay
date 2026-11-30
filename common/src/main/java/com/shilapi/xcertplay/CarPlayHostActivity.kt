@@ -86,10 +86,14 @@ import com.shilapi.xcertplay.airplay.AirPlayIcon
 import com.shilapi.xcertplay.airplay.AirPlaySafeArea
 import com.shilapi.xcertplay.airplay.AirPlaySession
 import com.shilapi.xcertplay.airplay.AirPlayTrace
+import com.shilapi.xcertplay.connect.AutoStartTargets
 import com.shilapi.xcertplay.connect.BluetoothLinkProbe
 import com.shilapi.xcertplay.ui.LivanButtons
 import com.shilapi.xcertplay.ui.SettingButton
 import com.shilapi.xcertplay.connect.IphoneWaitPolicy
+import com.shilapi.xcertplay.connect.WirelessLinkRetryPolicy
+import com.shilapi.xcertplay.connect.WirelessSettle
+import com.shilapi.xcertplay.connect.WirelessSettleClock
 import com.shilapi.xcertplay.orchestration.wirelessIphoneAddresses
 import com.shilapi.xcertplay.airplay.AirPlaySessionListener
 import com.shilapi.xcertplay.airplay.CarPlayMediaEngine
@@ -153,6 +157,8 @@ class CarPlayHostActivity : ComponentActivity() {
     private val startupRetryBudget = WirelessStartupRetryBudget.forPlatform(VehiclePlatform.isEcarxIhu)
     private val transportArbiter = TransportArbiter()
     private val iphoneWait = IphoneWaitPolicy()
+    /** RFCOMM retries while the iPhone's Bluetooth link is up; its state drives the next attempt's config. */
+    private val linkRetry = WirelessLinkRetryPolicy()
     private var wirelessSessionWasActive = false
     private var iphoneWaitReceiverRegistered = false
     private val iphoneWaitPollTask = Runnable { pollIphoneWait() }
@@ -223,6 +229,8 @@ class CarPlayHostActivity : ComponentActivity() {
         ensureCarHotspot = VehiclePlatform.isEcarxIhu,
         ncmPacketFilterAfterStartSession = ncmFilter != null,
         ncmPacketFilterValue = ncmFilter ?: NcmPacketFilterSetting.ALL,
+        wirelessRfcommFirst = VehiclePlatform.isEcarxIhu && linkRetry.retrying,
+        wirelessRfcommTimeoutMillis = if (VehiclePlatform.isEcarxIhu) linkRetry.rfcommTimeoutMillis else null,
     )
 
     private val vpnConsent =
@@ -3838,6 +3846,7 @@ class CarPlayHostActivity : ComponentActivity() {
             status === CarPlayStatus.WirelessActiveFallback || status === CarPlayStatus.RunningControl
         ) {
             iphoneWait.onRfcommConnected()
+            linkRetry.reset()
         }
         val description = status.describe()
         setConnectionStage(description)
@@ -4342,9 +4351,12 @@ class CarPlayHostActivity : ComponentActivity() {
             wirelessLinkConfirmedByEvent = false
             return true
         }
+        if (wirelessSettleTimerPending) return false
         if (wirelessLinkConfirmedByEvent) {
             wirelessLinkConfirmedByEvent = false
-            return true
+            if (!wirelessGateLogged) hostLog("wireless link gate: CONNECTED -> start (link event)")
+            wirelessGateLogged = false
+            return settledOrScheduled()
         }
         if (iphoneWait.waiting || wirelessGateInFlight) return false
         wirelessGateInFlight = true
@@ -4357,11 +4369,13 @@ class CarPlayHostActivity : ComponentActivity() {
                 if (shuttingDown.get() || controller != null || !wirelessEnabled) return@runOnUiThread
                 when (val decision = iphoneWait.decideStart(poll)) {
                     IphoneWaitPolicy.StartDecision.WAIT -> {
-                        appendLog("wireless start held: iPhone not connected over Bluetooth (link=$poll targets=${targets.size})")
+                        hostLog("wireless link gate: $poll -> wait (targets=${targets.size})")
                         enterIphoneWaitDirectly(poll)
                     }
                     else -> {
-                        appendLog("wireless start allowed: link=$poll decision=$decision")
+                        val verdict = if (decision == IphoneWaitPolicy.StartDecision.START_ONCE) "try once" else "start"
+                        hostLog("wireless link gate: $poll -> $verdict")
+                        wirelessGateLogged = true
                         wirelessLinkConfirmedByEvent = true
                         maybeStartCarPlay()
                     }
@@ -4369,6 +4383,35 @@ class CarPlayHostActivity : ComponentActivity() {
             }
         }, "wireless-link-gate").start()
         return false
+    }
+
+    private var wirelessSettleTimerPending = false
+    private var wirelessGateLogged = false
+
+    /**
+     * Right after a bond or a fresh Bluetooth link the iPhone is busy (SDP, PBAP, prompts) and refuses the
+     * iAP2 RFCOMM channel. True when the settle delay has passed; otherwise the start runs again when it ends.
+     */
+    private fun settledOrScheduled(): Boolean {
+        val clock = WirelessSettle.clock
+        val remaining = clock.remainingMillis(android.os.SystemClock.elapsedRealtime())
+        if (remaining <= 0) return true
+        val cause = clock.cause() ?: WirelessSettleClock.Cause.LINK
+        hostLog("wireless settle: waiting ${remaining}ms after ${cause.label} before RFCOMM")
+        wirelessSettleTimerPending = true
+        mainHandler.postDelayed({
+            wirelessSettleTimerPending = false
+            wirelessGateLogged = true
+            wirelessLinkConfirmedByEvent = true
+            maybeStartCarPlay()
+        }, remaining)
+        return false
+    }
+
+    /** Session log and logcat (tag xcertplay-usb): the bench reads both. */
+    private fun hostLog(message: String) {
+        appendLog(message)
+        Log.i(TAG, message)
     }
 
     /** The driver stopped CarPlay (Recents swipe, notification Disconnect): give back an app-owned hotspot and the Wi-Fi. */
@@ -4380,13 +4423,19 @@ class CarPlayHostActivity : ComponentActivity() {
         }, "hotspot-release-stop").start()
     }
 
-    private fun reconnectAfterLoss(reason: String, failure: WirelessStartupFailure? = null) {
+    private fun reconnectAfterLoss(reason: String, failure: WirelessStartupFailure? = null, linkChecked: Boolean = false) {
         if (!CarPlayBackgroundSession.isOwner(this)) return
         if (menuOpen) recoveryPendingAfterMenu = true
         if (shuttingDown.get() || menuOpen || handshakeResetInProgress || startupRetryStopped) return
         if (reconnectScheduled) return
         // Waiting for the iPhone: no timed restarts; the Bluetooth events and the poll wake us.
         if (iphoneWait.waiting) return
+        if (!linkChecked && VehiclePlatform.isEcarxIhu && wirelessEnabled &&
+            failure == WirelessStartupFailure.IPHONE_UNREACHABLE) {
+            // An RFCOMM refusal while the Bluetooth link is up is a busy phone, not an absent one.
+            checkLinkBeforeRetry(reason, failure)
+            return
+        }
         var startupFailure = failure
         if (VehiclePlatform.isEcarxIhu) {
             val kind = if (failure == WirelessStartupFailure.IPHONE_UNREACHABLE) IphoneWaitPolicy.Failure.IPHONE_UNREACHABLE
@@ -4450,6 +4499,65 @@ class CarPlayHostActivity : ComponentActivity() {
         )
     }
 
+    /** Reads the link off the UI thread, then retries with backoff (link up), waits (link gone) or falls back (unreadable). */
+    private fun checkLinkBeforeRetry(reason: String, failure: WirelessStartupFailure) {
+        reconnectScheduled = true
+        val generation = restartGeneration
+        val targets = iphoneWaitTargets()
+        val adapter = bluetoothAdapterOrNull()
+        Thread({
+            val poll = BluetoothLinkProbe.poll(adapter, targets)
+            runOnUiThread {
+                reconnectScheduled = false
+                if (shuttingDown.get() || generation != restartGeneration || iphoneWait.waiting || startupRetryStopped) {
+                    return@runOnUiThread
+                }
+                if (menuOpen) {
+                    recoveryPendingAfterMenu = true
+                    return@runOnUiThread
+                }
+                when (val decision = linkRetry.onUnreachable(poll, android.os.SystemClock.elapsedRealtime())) {
+                    is WirelessLinkRetryPolicy.Decision.Retry -> scheduleLinkRetry(reason, decision, generation)
+                    WirelessLinkRetryPolicy.Decision.WaitForIphone -> {
+                        hostLog("$reason; Bluetooth link is $poll, waiting for the iPhone")
+                        enterIphoneWaitDirectly(poll)
+                    }
+                    WirelessLinkRetryPolicy.Decision.Exhausted -> {
+                        hostLog("$reason; Bluetooth link stayed up but RFCOMM kept failing, waiting for a new link event")
+                        enterIphoneWaitDirectly(poll)
+                    }
+                    WirelessLinkRetryPolicy.Decision.Unreadable -> reconnectAfterLoss(reason, failure, linkChecked = true)
+                }
+            }
+        }, "wireless-link-retry-check").start()
+    }
+
+    private fun scheduleLinkRetry(reason: String, retry: WirelessLinkRetryPolicy.Decision.Retry, generation: Int) {
+        reconnectScheduled = true
+        hostLog(
+            "wireless RFCOMM retry attempt=${retry.attempt} in ${retry.delayMillis}ms " +
+                "(link CONNECTED, rfcommTimeout=${retry.rfcommTimeoutMillis}ms, hotspot after RFCOMM)",
+        )
+        // The failed attempt may have switched the car hotspot on in parallel: give it back; the retry starts it after RFCOMM.
+        val app = applicationContext
+        Thread({
+            runCatching { HotspotOwnership.releaseIfOwnedAsync(app, "RFCOMM retry") { Log.i(TAG, it) } }
+        }, "hotspot-release-rfcomm-retry").start()
+        mainHandler.postDelayed(
+            {
+                reconnectScheduled = false
+                if (menuOpen && generation == restartGeneration) recoveryPendingAfterMenu = true
+                if (shuttingDown.get() || menuOpen || handshakeResetInProgress || startupRetryStopped ||
+                    generation != restartGeneration || iphoneWait.waiting) {
+                    return@postDelayed
+                }
+                // The link is read again by the start gate; a lost link goes to the wait there.
+                restartCarPlay("Reconnecting after $reason")
+            },
+            retry.delayMillis,
+        )
+    }
+
     private val iphoneWaitReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val device = androidx.core.content.IntentCompat.getParcelableExtra(
@@ -4457,6 +4565,9 @@ class CarPlayHostActivity : ComponentActivity() {
             val connected = intent.action == android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED ||
                 intent.getIntExtra(android.bluetooth.BluetoothProfile.EXTRA_STATE, -1) == android.bluetooth.BluetoothProfile.STATE_CONNECTED
             if (!connected) return
+            if (AutoStartTargets.isTargetEvent(device?.address, iphoneWaitTargets())) {
+                WirelessSettle.clock.noteLinkEdge(android.os.SystemClock.elapsedRealtime())
+            }
             applyIphoneWaitAction(iphoneWait.onDeviceConnected(device?.address, iphoneWaitTargets()), "Bluetooth ${intent.action}")
         }
     }
@@ -4482,6 +4593,7 @@ class CarPlayHostActivity : ComponentActivity() {
     }
 
     private fun startWaitingForIphone() {
+        linkRetry.reset()
         setConnectionStage(getString(R.string.waiting_for_iphone_wake))
         startupRetryButton?.visibility = View.VISIBLE
         // Give the hotspot back (only if the app switched it on) so the head unit's Wi-Fi works again.
@@ -4542,7 +4654,7 @@ class CarPlayHostActivity : ComponentActivity() {
     /** Leaves the waiting state: manual retry, cable, transport switch, restart, shutdown. [reset] also clears the failure count. */
     private fun cancelIphoneWait(reset: Boolean) {
         removeIphoneWaitHooks()
-        if (reset) iphoneWait.reset() else iphoneWait.leaveWait()
+        if (reset) { iphoneWait.reset(); linkRetry.reset() } else iphoneWait.leaveWait()
     }
 
     /** Full-stack fallback when an AirPlay-only reconnect is unavailable. */

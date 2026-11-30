@@ -72,6 +72,18 @@ internal object AutoStart {
         return AutoStartTargets.select(chosen, last, candidates)
     }
 
+    /**
+     * A newly bonded iPhone candidate becomes a target: with no explicit choice it is remembered as the phone
+     * of the last session, so [bluetoothTargets] returns it even when another phone was used before.
+     * False when it cannot be a target (another phone is chosen explicitly).
+     */
+    fun adoptNewlyBonded(context: Context, address: String): Boolean {
+        val chosen = DiPlayPreferences.phoneAddress(context)
+        if (!chosen.isNullOrBlank()) return chosen.equals(address, ignoreCase = true)
+        lastPhonePrefs(context).edit().putString("address", address.uppercase()).commit()
+        return true
+    }
+
     fun bluetoothState(context: Context): IphoneWaitPolicy.Poll =
         BluetoothLinkProbe.poll(adapter(context), bluetoothTargets(context))
 

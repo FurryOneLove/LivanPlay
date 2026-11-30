@@ -82,8 +82,18 @@ class CarPlayRuntimeConfig(
     val ncmPacketFilterAfterStartSession: Boolean = false,
     /** The filter bitmap that experiment sends: 0x000F (all) or 0x000E (no promiscuous bit). */
     val ncmPacketFilterValue: Int = NcmPacketFilterSetting.ALL,
+    /**
+     * Head unit: start the hotspot only after the RFCOMM link connected, instead of in parallel with it. For
+     * retries while the phone's Bluetooth link is up, so a refusing phone does not make the hotspot flap.
+     */
+    val wirelessRfcommFirst: Boolean = false,
+    /** RFCOMM connect timeout override; null keeps the platform default. */
+    val wirelessRfcommTimeoutMillis: Long? = null,
 ) {
     init {
+        require(wirelessRfcommTimeoutMillis == null || wirelessRfcommTimeoutMillis > 0) {
+            "wirelessRfcommTimeoutMillis must be positive"
+        }
         require(iphoneDevices.all { it.vendorId == APPLE_VENDOR_ID }) {
             "iPhone USB identities must use Apple vendor ID 0x${APPLE_VENDOR_ID.toString(16)}"
         }

@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.IntentCompat
 import com.shilapi.xcertplay.connect.AutoStartGate
@@ -25,6 +26,8 @@ import com.shilapi.xcertplay.connect.AutoStartTargets
 import com.shilapi.xcertplay.connect.DeferredSetup
 import com.shilapi.xcertplay.connect.IhuSetup
 import com.shilapi.xcertplay.connect.IphoneWaitPolicy
+import com.shilapi.xcertplay.connect.WirelessSettle
+import com.shilapi.xcertplay.orchestration.bondedIphoneCandidateAddresses
 import com.shilapi.xcertplay.host.R
 import com.shilapi.xcertplay.transport.IphoneUsbMatcher
 
@@ -101,6 +104,7 @@ class CarPlayWatchService : Service() {
         if (receiversRegistered) {
             receiversRegistered = false
             runCatching { unregisterReceiver(aclReceiver) }
+            runCatching { unregisterReceiver(bondReceiver) }
             runCatching { unregisterReceiver(usbReceiver) }
         }
         if (::thread.isInitialized) thread.quitSafely()
@@ -204,6 +208,18 @@ class CarPlayWatchService : Service() {
             }
             AutoStartGate.Mode.WIRELESS -> AirPlayPersistence.saveWirelessEnabled(this, true)
         }
+        // Right after a bond or a fresh link the iPhone is not ready for the iAP2 RFCOMM yet: open the host
+        // when the settle delay ends (the host waits for the same clock before its first RFCOMM).
+        val settle = if (mode == AutoStartGate.Mode.WIRELESS) {
+            WirelessSettle.clock.remainingMillis(SystemClock.elapsedRealtime())
+        } else 0L
+        if (settle > 0) {
+            Log.i(TAG, "wireless settle: launching in ${settle}ms after ${WirelessSettle.clock.cause()?.label}")
+            worker.postDelayed({ launchNow(intent) }, settle)
+        } else launchNow(intent)
+    }
+
+    private fun launchNow(intent: Intent) {
         // Never in front of the factory reversing camera: it waits until the camera closes.
         runCatching { EcarxCameraState.launchOrDefer(this, intent) }
             .onFailure { Log.w(TAG, "auto-start launch failed: $it") }
@@ -218,6 +234,7 @@ class CarPlayWatchService : Service() {
             addAction(HFP_CLIENT_STATE)
         }
         registerReceiver(aclReceiver, acl, null, worker)
+        registerReceiver(bondReceiver, IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED), null, worker)
         val usb = IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
@@ -225,11 +242,34 @@ class CarPlayWatchService : Service() {
         registerReceiver(usbReceiver, usb, null, worker)
     }
 
+    /**
+     * A new bond of an iPhone candidate makes it a target and counts as a connected edge, but the iPhone is
+     * busy right after pairing: the settle delay holds the first RFCOMM back.
+     */
+    private val bondReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1) != BluetoothDevice.BOND_BONDED) return
+            val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+            val address = runCatching { device?.address }.getOrNull()?.uppercase() ?: return
+            if (bondedIphoneCandidateAddresses(listOf(device!!), true).isEmpty()) return
+            if (!AutoStart.adoptNewlyBonded(context, address)) return
+            WirelessSettle.clock.noteBond(SystemClock.elapsedRealtime())
+            Log.i(TAG, "bond: iPhone candidate $address bonded, settling before the first RFCOMM")
+            applyBluetooth(IphoneWaitPolicy.Poll.CONNECTED, "bond")
+            refreshNotification()
+        }
+    }
+
     private val aclReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
             val address = runCatching { device?.address }.getOrNull()?.uppercase() ?: return
             if (address !in AutoStart.bluetoothTargets(context)) return
+            if (intent.action == BluetoothDevice.ACTION_ACL_CONNECTED ||
+                (intent.action != BluetoothDevice.ACTION_ACL_DISCONNECTED &&
+                    intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1) == BluetoothProfile.STATE_CONNECTED)) {
+                WirelessSettle.clock.noteLinkEdge(SystemClock.elapsedRealtime())
+            }
             when (intent.action) {
                 BluetoothDevice.ACTION_ACL_CONNECTED -> applyBluetooth(IphoneWaitPolicy.Poll.CONNECTED, "acl")
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> applyBluetooth(IphoneWaitPolicy.Poll.NOT_CONNECTED, "acl")
