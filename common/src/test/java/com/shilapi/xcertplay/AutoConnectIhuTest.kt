@@ -192,7 +192,9 @@ class AutoConnectIhuTest {
                 R.string.open_after_the_car_starts,
             ).forEach { assertEquals(screen.getString(it), 0, count(connection, it)) }
             assertTrue(connection.none { it.startsWith(screen.getString(R.string.default_connection_mode)) })
-            assertEquals(1, count(connection, R.string.usb_auto_confirm_title))
+            // The root setup switches the USB confirmation on by itself: nothing to configure here.
+            assertEquals(0, count(connection, R.string.usb_auto_confirm_title))
+            assertEquals(0, count(connection, R.string.connection_setup))
         } finally {
             screen.finish()
         }

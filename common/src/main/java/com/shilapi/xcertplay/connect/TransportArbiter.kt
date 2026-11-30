@@ -51,6 +51,10 @@ class TransportArbiter(private val stop: UserStop = PROCESS_USER_STOP) {
     }
 
     companion object {
+        /** The best link to start now: an iPhone on the cable wins, otherwise Bluetooth plus the car hotspot. */
+        fun initialTransport(usbIphonePresent: Boolean): Transport =
+            if (usbIphonePresent) Transport.WIRED else Transport.WIRELESS
+
         const val DETACH_DELAY_MILLIS = 5_000L
         const val MAX_RECHECKS = 3
 

@@ -549,4 +549,13 @@
     <string name="setup_done_title">You’re ready</string>
     <string name="setup_done_description">Connect your iPhone now. You can open this guide again from Settings.</string>
     <string name="ihu_hotspot_hint">The name and password must match the head unit’s own hotspot (Settings → Network → Hotspot). The hotspot must be on the 5 GHz band. Saving here does not change the head unit’s hotspot.</string>
+    <string name="ihu_connect">Connect</string>
+    <string name="ihu_status_waiting">Waiting for iPhone</string>
+    <string name="ihu_status_connecting">Connecting…</string>
+    <string name="ihu_root_refused_title">LivanPlay needs root access</string>
+    <string name="ihu_root_magisk_text">Allow LivanPlay root access in Magisk: Magisk → Superuser → LivanPlay.</string>
+    <string name="ihu_root_open_magisk">Open Magisk</string>
+    <string name="ihu_root_manager_text">Allow LivanPlay root access in your root manager’s superuser list.</string>
+    <string name="ihu_root_missing_title">Root not found</string>
+    <string name="ihu_root_missing_text">Wired CarPlay works without root. Wireless CarPlay needs root to read the car hotspot. To set up the rest without root, run these commands once over adb:</string>
 </resources>

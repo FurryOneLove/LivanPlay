@@ -23,9 +23,9 @@ import androidx.core.content.IntentCompat
 import com.shilapi.xcertplay.connect.AutoStartGate
 import com.shilapi.xcertplay.connect.AutoStartTargets
 import com.shilapi.xcertplay.connect.DeferredSetup
+import com.shilapi.xcertplay.connect.IhuSetup
 import com.shilapi.xcertplay.connect.IphoneWaitPolicy
 import com.shilapi.xcertplay.host.R
-import com.shilapi.xcertplay.privileged.HeadUnitSetup
 import com.shilapi.xcertplay.transport.IphoneUsbMatcher
 
 /**
@@ -112,7 +112,7 @@ class CarPlayWatchService : Service() {
     private fun runSetup() {
         if (CarPlayHostPresence.busy()) return
         runCatching {
-            val report = HeadUnitSetup.run(applicationContext, mayPrompt = false)
+            val report = IhuSetup.run(applicationContext, mayPrompt = false)
             Log.i(TAG, "head-unit setup: ${report.states} via ${report.via}")
         }.onFailure { Log.w(TAG, "head-unit setup failed: $it") }
     }

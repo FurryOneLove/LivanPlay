@@ -479,4 +479,13 @@
     <string name="setup_done_title">أنت جاهز</string>
     <string name="setup_done_description">اتصل بـ iPhone الآن. يمكنك فتح هذا الدليل مرة أخرى من الإعدادات.</string>
     <string name="ihu_hotspot_hint">يجب أن يتطابق الاسم وكلمة المرور مع نقطة اتصال الوحدة نفسها (الإعدادات ← الشبكة ← نقطة الاتصال). يجب أن تعمل على نطاق 5 GHz. الحفظ هنا لا يغيّر نقطة اتصال الوحدة.</string>
+    <string name="ihu_connect">اتصال</string>
+    <string name="ihu_status_waiting">في انتظار iPhone</string>
+    <string name="ihu_status_connecting">جارٍ الاتصال…</string>
+    <string name="ihu_root_refused_title">يحتاج LivanPlay إلى صلاحية root</string>
+    <string name="ihu_root_magisk_text">اسمح لـ LivanPlay بصلاحية root في Magisk: Magisk ← المستخدم المتميز ← LivanPlay.</string>
+    <string name="ihu_root_open_magisk">فتح Magisk</string>
+    <string name="ihu_root_manager_text">اسمح لـ LivanPlay بصلاحية root في قائمة المستخدمين المتميزين في مدير root لديك.</string>
+    <string name="ihu_root_missing_title">لم يتم العثور على root</string>
+    <string name="ihu_root_missing_text">يعمل CarPlay السلكي بدون root. يحتاج CarPlay اللاسلكي إلى root لقراءة نقطة اتصال السيارة. يمكن إعداد الباقي بدون root مرة واحدة بهذه الأوامر عبر adb:</string>
 </resources>

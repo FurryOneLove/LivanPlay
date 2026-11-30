@@ -479,4 +479,13 @@
     <string name="setup_done_title">Todo listo</string>
     <string name="setup_done_description">Conecta tu iPhone ahora. Puedes volver a abrir esta guía desde Ajustes.</string>
     <string name="ihu_hotspot_hint">El nombre y la contraseña deben coincidir con el punto de acceso de la propia unidad (Ajustes → Red → Punto de acceso). Debe usar la banda de 5 GHz. Guardar aquí no cambia el punto de acceso de la unidad.</string>
+    <string name="ihu_connect">Conectar</string>
+    <string name="ihu_status_waiting">Esperando al iPhone</string>
+    <string name="ihu_status_connecting">Conectando…</string>
+    <string name="ihu_root_refused_title">LivanPlay necesita acceso root</string>
+    <string name="ihu_root_magisk_text">Permite a LivanPlay el acceso root en Magisk: Magisk → Superusuario → LivanPlay.</string>
+    <string name="ihu_root_open_magisk">Abrir Magisk</string>
+    <string name="ihu_root_manager_text">Permite a LivanPlay el acceso root en la lista de superusuarios de tu gestor de root.</string>
+    <string name="ihu_root_missing_title">Root no encontrado</string>
+    <string name="ihu_root_missing_text">CarPlay por cable funciona sin root. CarPlay inalámbrico necesita root para leer el punto de acceso del coche. El resto se configura sin root una vez con estos comandos por adb:</string>
 </resources>

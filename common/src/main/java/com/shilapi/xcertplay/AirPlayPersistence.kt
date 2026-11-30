@@ -295,6 +295,8 @@ object AirPlayPersistence {
     private fun supportedWirelessHotspotMode(mode: WirelessHotspotMode): WirelessHotspotMode = when {
         mode == WirelessHotspotMode.LOCAL_ONLY_HOTSPOT -> WirelessHotspotMode.MANUAL
         mode == WirelessHotspotMode.WIFI_P2P && VehiclePlatform.WIFI_DIRECT_CRASHES_SYSTEM -> WirelessHotspotMode.MANUAL
+        // The head unit has one wireless route: its own car hotspot, read automatically with root.
+        mode == WirelessHotspotMode.EXISTING_WIFI && VehiclePlatform.isEcarxIhu -> WirelessHotspotMode.MANUAL
         else -> mode
     }
 

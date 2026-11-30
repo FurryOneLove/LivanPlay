@@ -50,3 +50,14 @@ fun wirelessIphoneAddresses(bonded: Collection<android.bluetooth.BluetoothDevice
         val addresses = if (candidates.isNotEmpty()) candidates.map { it.address } else bonded.singleOrNull()?.address?.let(::listOf).orEmpty()
         addresses.mapTo(linkedSetOf()) { it.uppercase() }
     }.getOrDefault(emptySet())
+
+/**
+ * Addresses (upper case) of the bonded devices that look like an iPhone: the iAP2 record or "iPhone" in the name.
+ * Unlike [wirelessIphoneAddresses] a lone unrelated bonded device is not a candidate, because this decides what
+ * may start CarPlay by itself. Never throws.
+ */
+fun bondedIphoneCandidateAddresses(bonded: Collection<android.bluetooth.BluetoothDevice>, preferIap2Uuid: Boolean): Set<String> =
+    runCatching {
+        wirelessIphoneCandidates(bonded.map { it.toBondedPhone() }, preferIap2Uuid)
+            .mapTo(linkedSetOf()) { it.address.uppercase() }
+    }.getOrDefault(emptySet())

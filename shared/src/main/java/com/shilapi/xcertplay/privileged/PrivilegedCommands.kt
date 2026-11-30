@@ -43,6 +43,26 @@ internal object PrivilegedCommands {
         return "appops set $packageName $operation allow"
     }
 
+    /**
+     * Turns an accessibility service on without replacing the services already enabled: reads the list,
+     * appends [packageName]/[serviceClass] once and switches accessibility on. Same script as the
+     * explicit USB setup in the app, so both paths leave the same result.
+     */
+    fun enableAccessibilityService(packageName: String, serviceClass: String): String {
+        require(PACKAGE.matches(packageName)) { "bad package" }
+        require(PACKAGE.matches(serviceClass)) { "bad service" }
+        val service = quote("$packageName/$serviceClass")
+        return """current=${'$'}(settings get secure enabled_accessibility_services) || exit 1;
+            case "${'$'}current" in null|"") current="";; esac;
+            case "${'$'}current" in *[!a-zA-Z0-9_./:${'$'}]*) exit 1;; esac;
+            service=$service;
+            case ":${'$'}current:" in *":${'$'}service:"*) ;; *)
+                if [ -n "${'$'}current" ]; then current="${'$'}current:${'$'}service"; else current="${'$'}service"; fi;;
+            esac;
+            settings put secure enabled_accessibility_services "${'$'}current" &&
+            settings put secure accessibility_enabled 1""".trimIndent().replace("\n", " ")
+    }
+
     fun disableUserPackage(packageName: String): String {
         require(PACKAGE.matches(packageName)) { "bad package" }
         return "pm disable-user --user 0 $packageName"

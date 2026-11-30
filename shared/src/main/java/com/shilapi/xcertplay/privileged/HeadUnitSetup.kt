@@ -6,16 +6,39 @@ import android.util.Log
 
 /**
  * One-time head-unit setup that replaces the manual adb commands: a non-null installer (stock
- * CarService crashes on packages without one), the rights from [PrivilegedGrants], and QDLink off.
+ * CarService crashes on packages without one), the rights from [PrivilegedGrants] that wired and
+ * wireless CarPlay need, the car hotspot's name and password (root only) and QDLink off.
  */
 object HeadUnitSetup {
     const val QDLINK_PACKAGE = "com.neusoft.ssp.ces.c4.car.assistant"
     internal const val TAG = "LivanPlay-Setup"
     internal const val INSTALLER_PACKAGE = "com.android.shell"
-    internal val WANTED_GRANTS = listOf(Grant.VPN, Grant.MICROPHONE, Grant.DUMP)
+    /**
+     * VPN: the system dialog does not exist here. MICROPHONE/LOCATION: no runtime dialog is reachable.
+     * DUMP: reads the Wi-Fi state. WRITE_SETTINGS: the reflective tether start of CarHotspotTethering.
+     * OVERLAY: starts from the background. ACCESSIBILITY: confirms the system USB dialog on the first cable.
+     */
+    internal val WANTED_GRANTS = listOf(
+        Grant.LOCATION, Grant.MICROPHONE, Grant.DUMP, Grant.VPN, Grant.WRITE_SETTINGS, Grant.OVERLAY, Grant.ACCESSIBILITY,
+    )
 
-    /** Order matters: INSTALLER first, so the PACKAGE_CHANGED from disabling QDLink cannot crash CarService. */
-    enum class Step { INSTALLER, GRANTS, QDLINK }
+    /**
+     * Order matters: INSTALLER first, so the PACKAGE_CHANGED from disabling QDLink cannot crash CarService.
+     * HOTSPOT_CREDENTIALS needs the root shell and the DUMP/location grants of GRANTS.
+     */
+    enum class Step { INSTALLER, GRANTS, HOTSPOT_CREDENTIALS, QDLINK }
+
+    /**
+     * The car hotspot's saved name and password, as the app's wireless path reads them. The app implements it
+     * (its preferences live outside this module); without one the step does not apply.
+     */
+    interface Credentials {
+        /** A usable name and password are saved. */
+        fun saved(): Boolean
+
+        /** Reads them from the car through the root [shell], saves them and turns wireless on. True when [saved] now. */
+        fun sync(shell: PrivilegedShell): Boolean
+    }
 
     enum class State { DONE, MISSING, NOT_APPLICABLE, FAILED }
 
@@ -24,11 +47,11 @@ object HeadUnitSetup {
     }
 
     /** Fast, no shell: current state of every step for this package. */
-    fun check(context: Context): Report = runner(context).check()
+    fun check(context: Context, credentials: Credentials? = null): Report = runner(context, credentials).check()
 
     /** Runs the missing steps in order, verifying each. Blocking: call off the main thread. */
-    fun run(context: Context, mayPrompt: Boolean): Report {
-        val runner = runner(context)
+    fun run(context: Context, mayPrompt: Boolean, credentials: Credentials? = null): Report {
+        val runner = runner(context, credentials)
         // The watch service and the settings screen must never run the setup at the same time (two prompts).
         val report = flight.runIfIdle { runner.run(mayPrompt) }
         if (report == null) {
@@ -72,13 +95,14 @@ object HeadUnitSetup {
         if (pending(Step.GRANTS)) {
             val grants = PrivilegedGrants(packageName, { null }, isGranted)
             val need = grants.missing(WANTED_GRANTS).ifEmpty { WANTED_GRANTS.toSet() }
+            // The hotspot name and password cannot be read from adb: no command here, the UI says wireless needs root.
             for (grant in WANTED_GRANTS.filter { it in need }) out += grants.commands(grant).map { "adb shell $it" }
         }
         if (pending(Step.QDLINK)) out += "adb shell " + PrivilegedCommands.disableUserPackage(QDLINK_PACKAGE)
         return out
     }
 
-    private fun runner(context: Context): Runner {
+    private fun runner(context: Context, credentials: Credentials?): Runner {
         val app = context.applicationContext
         val pm = app.packageManager
         val pkg = app.packageName
@@ -99,7 +123,9 @@ object HeadUnitSetup {
             access::acquireRoot,
             access::acquireAdb,
             RootShell::suExists,
-        ) { Log.i(TAG, it) }
+            { Log.i(TAG, it) },
+            credentials,
+        )
     }
 
     internal interface Probe {
@@ -117,6 +143,7 @@ object HeadUnitSetup {
         private val openAdb: (mayPrompt: Boolean) -> PrivilegedShell?,
         private val suExists: () -> Boolean,
         private val log: (String) -> Unit,
+        private val credentials: Credentials? = null,
     ) {
         private fun via(kind: PrivilegedShell.Kind) = if (kind == PrivilegedShell.Kind.ROOT) "root" else "adb"
 
@@ -128,6 +155,11 @@ object HeadUnitSetup {
             mapOf(
                 Step.INSTALLER to if (probe.installer() != null) State.DONE else State.MISSING,
                 Step.GRANTS to if (WANTED_GRANTS.all(isGranted)) State.DONE else State.MISSING,
+                Step.HOTSPOT_CREDENTIALS to when {
+                    credentials == null -> State.NOT_APPLICABLE
+                    credentials.saved() -> State.DONE
+                    else -> State.MISSING
+                },
                 Step.QDLINK to probe.qdlinkSetting().let {
                     when {
                         it == null -> State.NOT_APPLICABLE
@@ -154,6 +186,10 @@ object HeadUnitSetup {
             }
             val states = before.states.toMutableMap()
             var via = via(shell.kind)
+            // Callees may close what they are given; the run closes the shell itself at the end.
+            val keepOpen = object : PrivilegedShell by shell {
+                override fun close() = Unit
+            }
             try {
                 if (states.getValue(Step.INSTALLER) != State.DONE) {
                     var done = runInstaller(shell, shell.kind == PrivilegedShell.Kind.ROOT)
@@ -177,12 +213,21 @@ object HeadUnitSetup {
                     states[Step.INSTALLER] = if (done) State.DONE else State.FAILED
                 }
                 if (states.getValue(Step.GRANTS) != State.DONE) {
-                    val keepOpen = object : PrivilegedShell by shell {
-                        override fun close() = Unit
-                    }
                     val outcome = PrivilegedGrants(pkg, { keepOpen }, isGranted).ensure(WANTED_GRANTS, mayPrompt)
                     states[Step.GRANTS] = if (outcome.complete) State.DONE else State.FAILED
                     log("GRANTS: ${if (outcome.complete) "DONE" else "FAILED, missing ${outcome.missing}"} via ${via(shell.kind)}")
+                }
+                val credentialState = states.getValue(Step.HOTSPOT_CREDENTIALS)
+                val credentials = credentials
+                if (credentials != null && credentialState != State.DONE && credentialState != State.NOT_APPLICABLE) {
+                    if (shell.kind == PrivilegedShell.Kind.ROOT) {
+                        val ok = runCatching { credentials.sync(keepOpen) }.getOrDefault(false) && credentials.saved()
+                        states[Step.HOTSPOT_CREDENTIALS] = if (ok) State.DONE else State.FAILED
+                        log("HOTSPOT_CREDENTIALS: ${states[Step.HOTSPOT_CREDENTIALS]} via root")
+                    } else {
+                        // Only root can read the password; adb leaves the step open and wireless unconfigured.
+                        log("HOTSPOT_CREDENTIALS: needs root, shell is adb")
+                    }
                 }
                 if (states.getValue(Step.QDLINK) != State.DONE && states.getValue(Step.QDLINK) != State.NOT_APPLICABLE) {
                     val result = shell.run(PrivilegedCommands.disableUserPackage(QDLINK_PACKAGE), PrivilegedAccess.COMMAND_TIMEOUT_MS)

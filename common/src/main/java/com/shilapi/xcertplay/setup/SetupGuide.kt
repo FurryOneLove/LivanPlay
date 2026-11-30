@@ -31,6 +31,10 @@ object SetupGuide {
         prefs(context).edit().putBoolean("setup_guide_seen", true).apply()
     }
 
-    /** Only a first launch opens the guide by itself; anyone with a saved iPhone has already set up. */
-    fun shouldOpenOnLaunch(seen: Boolean, phoneChosen: Boolean): Boolean = !seen && !phoneChosen
+    /**
+     * Only a first launch opens the guide by itself; anyone with a saved iPhone has already set up.
+     * The head unit never opens it: root setup does the work and nothing there is the driver's choice.
+     */
+    fun shouldOpenOnLaunch(seen: Boolean, phoneChosen: Boolean, headUnit: Boolean = false): Boolean =
+        !headUnit && !seen && !phoneChosen
 }

@@ -54,7 +54,12 @@ import com.shilapi.xcertplay.orchestration.WirelessHotspotMode
 import com.shilapi.xcertplay.settings.SettingsTheme
 import com.shilapi.xcertplay.settings.SettingsWidgets
 import com.shilapi.xcertplay.platform.VehiclePlatform
+import com.shilapi.xcertplay.connect.IhuHomePolicy
+import com.shilapi.xcertplay.connect.IhuSetup
+import com.shilapi.xcertplay.connect.TransportArbiter
 import com.shilapi.xcertplay.privileged.HeadUnitSetup
+import com.shilapi.xcertplay.privileged.RootAvailability
+import com.shilapi.xcertplay.privileged.RootStatus
 import com.shilapi.xcertplay.privileged.HeadUnitSetupStore
 import com.shilapi.xcertplay.setup.SetupGuide
 import com.shilapi.xcertplay.update.UpdateCatalog
@@ -274,7 +279,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         setupFromSettings = savedInstanceState?.getBoolean("setup_from_settings") ?: false
         page = savedInstanceState?.getString("page") ?: intent.getStringExtra("page")
             ?: if (setupError == null && SetupGuide.shouldOpenOnLaunch(SetupGuide.seen(this),
-                    DiPlayPreferences.phoneAddress(this) != null)) "setup" else "home"
+                    DiPlayPreferences.phoneAddress(this) != null, AutoConnectSettings.supported)) "setup" else "home"
         render()
         handleWirelessRecovery()
         if (consumeBluetoothAutoConnectIntent(intent)) {
@@ -399,7 +404,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 handler.post { connect(DiPlayPreferences.autoConnectWireless(this)) }
             }
         }
-        runHeadUnitSetupOncePerVersion()
+        runHeadUnitSetupOnResume()
     }
 
     // --- Head-unit setup (installer, grants, QDLink): automatic where a shell exists, manual commands otherwise ---
@@ -414,15 +419,37 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0))
     }.getOrDefault(0L)
 
-    /** The first resume of each installed version may ask for access once; later resumes never prompt. */
-    private fun runHeadUnitSetupOncePerVersion() {
+    @Volatile private var lastRootRecheck = 0L
+
+    /**
+     * The first resume of each installed version may ask for root once (the one Magisk prompt). Every later
+     * resume re-checks while the setup is incomplete: a refused root is tried again, because the driver may
+     * just have allowed LivanPlay in Magisk, and the setup then runs at once. Magisk answers a refused
+     * request without a prompt, so this never shows a second window.
+     */
+    private fun runHeadUnitSetupOnResume() {
         if (!AutoConnectSettings.supported) return
-        val version = versionCodeLong()
-        if (HeadUnitSetupStore.promptedVersion(this) == version) return
         // Disabling QDLink under a running CarPlay session would disturb it: the next resume without one asks instead.
         if (CarPlayHostPresence.busy()) return
-        HeadUnitSetupStore.markPrompted(this, version)
-        runHeadUnitSetup(mayPrompt = true)
+        val version = versionCodeLong()
+        if (HeadUnitSetupStore.promptedVersion(this) != version) {
+            HeadUnitSetupStore.markPrompted(this, version)
+            lastRootRecheck = android.os.SystemClock.elapsedRealtime()
+            runHeadUnitSetup(mayPrompt = true)
+            return
+        }
+        val report = currentHeadUnitReport()
+        val complete = report?.complete == true
+        val root = RootStatus.current(this)
+        val now = android.os.SystemClock.elapsedRealtime()
+        when {
+            complete -> Unit
+            root != RootAvailability.MISSING && now - lastRootRecheck >= ROOT_RECHECK_MILLIS -> {
+                lastRootRecheck = now
+                runHeadUnitSetup(mayPrompt = true)
+            }
+            else -> runHeadUnitSetup(mayPrompt = false, checkOnly = true)
+        }
     }
 
     private fun runHeadUnitSetup(mayPrompt: Boolean, checkOnly: Boolean = false) {
@@ -431,7 +458,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         val app = applicationContext
         Thread({
             val report = runCatching {
-                if (checkOnly) HeadUnitSetup.check(app) else HeadUnitSetup.run(app, mayPrompt)
+                if (checkOnly) IhuSetup.check(app) else IhuSetup.run(app, mayPrompt)
             }.getOrNull()
             runOnUiThread {
                 headUnitSetupBusy = false
@@ -461,12 +488,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         parent.addView(button(getString(R.string.settings_head_unit_setup_recheck), false) {
             runHeadUnitSetup(mayPrompt = false, checkOnly = true)
         }, matchButton(10, 54))
-    }
-
-    private fun headUnitBannerVisible(): Boolean {
-        if (!AutoConnectSettings.supported) return false
-        val report = currentHeadUnitReport() ?: return false
-        return !report.complete && getSharedPreferences("diplay", MODE_PRIVATE).getLong("head_unit_banner_dismissed", 0L) != versionCodeLong()
     }
 
     private fun autoConnectToggle(parent: LinearLayout) {
@@ -560,6 +581,8 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     private fun render() = render(appearanceOnly = false)
 
     private fun render(appearanceOnly: Boolean, preferredFocusTag: Any? = null) {
+        // The head unit has no setup wizard and no connection pages: nothing there asks the driver for a choice.
+        if (AutoConnectSettings.supported && (page == "setup" || page == "connection")) page = "home"
         enforceInterfaceSize()
         refreshAppearance()
         applyWindowAppearance()
@@ -737,6 +760,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     }
 
     private fun openConnectionSetupFromSettings() {
+        if (AutoConnectSettings.supported) return
         connectionSettingsReturnCategory = settingsCategory
         page = "connection"
         render()
@@ -771,6 +795,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     }.apply { tag = APPEARANCE_BUTTON_TAG }
 
     private fun home(content: LinearLayout) {
+        if (AutoConnectSettings.supported) { ihuHome(content); return }
         val compact = isCompactLayout
         fun homeButton(title: String, primary: Boolean, click: () -> Unit) = button(title, primary, click).apply {
             if (compact) cornerReferenceHeight = 62
@@ -782,15 +807,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             left.addView(label(getString(R.string.your_phone_your_drive), 12, ACCENT, true).apply { letterSpacing = .16f })
             left.addView(label(getString(R.string.a_familiar_drive), if (wide) 42 else 36, TEXT, true).apply { setPadding(0, dp(12), 0, dp(10)) })
             left.addView(label(getString(R.string.your_maps_music_and_conversations_carplay_right_here_on_yo), 19, MUTED))
-        }
-        if (headUnitBannerVisible()) {
-            val banner = card()
-            headUnitSetupCard(banner, banner = true)
-            banner.addView(button(getString(R.string.got_it), false) {
-                getSharedPreferences("diplay", MODE_PRIVATE).edit().putLong("head_unit_banner_dismissed", versionCodeLong()).apply()
-                render()
-            }, matchButton(10, 54))
-            content.addView(banner, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) })
         }
         val card = card()
         card.addView(label(getString(R.string.wireless_carplay), 12, ACCENT, true).apply { letterSpacing = .12f })
@@ -886,6 +902,104 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         }
         setupError?.let { body.addView(label(it, 16, WARNING).apply { setPadding(0, dp(16), 0, 0) }) }
         content.addView(body)
+    }
+
+    // --- Head-unit home: a status line, one switch and one button. No choices, no setup. ---
+
+    private fun ihuStatusText(): String = getString(when (IhuHomePolicy.status(
+        CarPlayBackgroundSession.active, CarPlayBackgroundSession.hasSession())) {
+        IhuHomePolicy.Status.CONNECTED -> R.string.carplay_connected
+        IhuHomePolicy.Status.CONNECTING -> R.string.ihu_status_connecting
+        IhuHomePolicy.Status.WAITING_FOR_IPHONE -> R.string.ihu_status_waiting
+    })
+
+    private fun ihuHome(content: LinearLayout) {
+        val compact = isCompactLayout
+        val body = column()
+        ihuRootCard()?.let { body.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) }) }
+        val card = card()
+        card.addView(label(getString(R.string.wireless_carplay), 12, ACCENT, true).apply { letterSpacing = .12f })
+        status = label(ihuStatusText(), 24, TEXT, true).apply { setPadding(0, dp(10), 0, dp(16)) }
+        card.addView(status)
+        connectButton = button(getString(R.string.ihu_connect), true) {
+            if (CarPlayBackgroundSession.hasSession()) openProjection() else ihuConnectNow()
+        }.apply { if (compact) cornerReferenceHeight = 62 }
+        card.addView(connectButton, matchButton(height = if (compact) 54 else 68))
+        card.addView(space(12))
+        autoConnectToggle(card)
+        disconnectButton = button(getString(R.string.disconnect), false) {
+            disconnectButton?.isEnabled = false
+            AutoStart.manualStop(this, "disconnect button")
+            CarPlayBackgroundSession.stop { runOnUiThread { refreshStatus() } }
+        }.apply { visibility = View.GONE; if (compact) cornerReferenceHeight = 62 }
+        card.addView(disconnectButton, matchButton(10, if (compact) 46 else 56))
+        body.addView(card)
+        body.addView(space(if (compact) 16 else 26))
+        body.addView(button(getString(R.string.settings), false) { page = "settings"; render() }
+            .apply { if (compact) cornerReferenceHeight = 62 }, matchButton(height = if (compact) 54 else 68))
+        body.addView(space(16))
+        body.addView(label(getString(R.string.home_public_preview, version()), 12, MUTED).apply { letterSpacing = .08f })
+        setupError?.let { body.addView(label(it, 16, WARNING).apply { setPadding(0, dp(16), 0, 0) }) }
+        content.addView(body)
+    }
+
+    /** Starts CarPlay now over the best link: an iPhone on the cable wins, else Bluetooth plus the car hotspot. */
+    private fun ihuConnectNow() {
+        if (setupError != null) { toast(setupError!!); return }
+        val wireless = TransportArbiter.initialTransport(AutoStart.usbIphone(this) != null) ==
+            TransportArbiter.Transport.WIRELESS
+        AutoStart.userStarted(this)
+        AirPlayPersistence.saveWirelessEnabled(this, wireless)
+        openProjection()
+    }
+
+    private fun magiskLaunchIntent(): Intent? =
+        runCatching { packageManager.getLaunchIntentForPackage(RootStatus.MAGISK_PACKAGE) }.getOrNull()
+
+    /** The only thing the head unit's home may ask for, and only when root is missing or refused. Null otherwise. */
+    private fun ihuRootCard(): LinearLayout? {
+        val prefs = getSharedPreferences("diplay", MODE_PRIVATE)
+        val dismissed = prefs.contains("head_unit_banner_dismissed") &&
+            prefs.getLong("head_unit_banner_dismissed", 0L) == versionCodeLong()
+        val kind = IhuHomePolicy.rootCard(
+            setupComplete = currentHeadUnitReport()?.complete == true,
+            root = RootStatus.current(this),
+            magiskInstalled = magiskLaunchIntent() != null,
+            dismissed = dismissed,
+        )
+        if (kind == IhuHomePolicy.RootCard.NONE) return null
+        val card = card()
+        when (kind) {
+            IhuHomePolicy.RootCard.ALLOW_IN_MAGISK -> {
+                card.addView(label(getString(R.string.ihu_root_refused_title), 18, WARNING, true))
+                card.addView(label(getString(R.string.ihu_root_magisk_text), 15, MUTED).apply { setPadding(0, dp(6), 0, 0) })
+                card.addView(button(getString(R.string.ihu_root_open_magisk), true) {
+                    magiskLaunchIntent()?.let { runCatching { startActivity(it) } }
+                }, matchButton(12, 56))
+            }
+            IhuHomePolicy.RootCard.ALLOW_IN_ROOT_MANAGER -> {
+                card.addView(label(getString(R.string.ihu_root_refused_title), 18, WARNING, true))
+                card.addView(label(getString(R.string.ihu_root_manager_text), 15, MUTED).apply { setPadding(0, dp(6), 0, 0) })
+            }
+            else -> {
+                card.addView(label(getString(R.string.ihu_root_missing_title), 18, WARNING, true))
+                card.addView(label(getString(R.string.ihu_root_missing_text), 15, MUTED).apply { setPadding(0, dp(6), 0, 0) })
+                val report = currentHeadUnitReport()
+                val commands = if (report == null) "" else HeadUnitSetup.manualCommands(this, report).joinToString("\n")
+                if (commands.isNotEmpty()) {
+                    card.addView(label(commands, 13, TEXT).apply {
+                        setPadding(0, dp(10), 0, 0)
+                        setTextIsSelectable(true)
+                        typeface = Typeface.MONOSPACE
+                    })
+                }
+                card.addView(button(getString(R.string.got_it), false) {
+                    prefs.edit().putLong("head_unit_banner_dismissed", versionCodeLong()).apply()
+                    render()
+                }, matchButton(12, 54))
+            }
+        }
+        return card
     }
 
     // Only the category scrolls, so the rail keeps showing where the driver is.
@@ -1007,11 +1121,13 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         renderedReadiness = null
         refreshReadiness()
         content.addView(readiness, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(20) })
-        content.addView(button(getString(R.string.setup_guide), false) { openSetupGuide(fromSettings = true) },
-            LinearLayout.LayoutParams(-1, dp(56)).apply { bottomMargin = dp(6) })
-        content.addView(label(getString(R.string.setup_guide_description), 14, MUTED).apply {
-            setPadding(0, 0, 0, dp(20))
-        })
+        if (!AutoConnectSettings.supported) {
+            content.addView(button(getString(R.string.setup_guide), false) { openSetupGuide(fromSettings = true) },
+                LinearLayout.LayoutParams(-1, dp(56)).apply { bottomMargin = dp(6) })
+            content.addView(label(getString(R.string.setup_guide_description), 14, MUTED).apply {
+                setPadding(0, 0, 0, dp(20))
+            })
+        }
 
         val destinations = listOf(
             SettingsCategory.CONNECTION to R.string.settings_connection_summary,
@@ -1060,8 +1176,10 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         active = CarPlayBackgroundSession.active,
         running = CarPlayBackgroundSession.hasSession(),
         wireless = AirPlayPersistence.loadWirelessEnabled(this),
-        phoneChosen = DiPlayPreferences.phoneAddress(this) != null,
-        hotspotSetupNeeded = AirPlayPersistence.loadWirelessHotspotMode(this) == WirelessHotspotMode.MANUAL &&
+        // The head unit picks the iPhone itself and reads the car hotspot with root: neither is the driver's job.
+        phoneChosen = AutoConnectSettings.supported || DiPlayPreferences.phoneAddress(this) != null,
+        hotspotSetupNeeded = !AutoConnectSettings.supported &&
+            AirPlayPersistence.loadWirelessHotspotMode(this) == WirelessHotspotMode.MANUAL &&
             (pendingCarHotspotSetup || hotspotError(storedSsid(), storedPassword()) != null),
     )
 
@@ -1098,7 +1216,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             SettingsReadiness.CHOOSE_IPHONE -> card.addView(button(getString(R.string.settings_choose_iphone_action), true) {
                 choosePhone()
             }, matchButton(12, 56))
-            SettingsReadiness.SETUP_ERROR, SettingsReadiness.HOTSPOT_SETUP -> card.addView(button(getString(R.string.open_connection_setup), true) {
+            SettingsReadiness.SETUP_ERROR, SettingsReadiness.HOTSPOT_SETUP -> if (!AutoConnectSettings.supported) card.addView(button(getString(R.string.open_connection_setup), true) {
                 openConnectionSetupFromSettings()
             }, matchButton(12, 56))
             else -> Unit
@@ -1409,7 +1527,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         }
         filteredSection(content, SettingsSection.WHEEL_KEYS,
             getString(R.string.settings_wheel_keys), R.drawable.ic_dp_controls, ::wheelKeysSettings)
-        filteredSection(content, SettingsSection.CONNECTION_SETUP,
+        if (!AutoConnectSettings.supported) filteredSection(content, SettingsSection.CONNECTION_SETUP,
             getString(R.string.connection_setup), R.drawable.ic_dp_connection) { card ->
             card.addView(label(getString(R.string.choose_how_to_connect_follow_the_setup_steps_and_save_your), 16, MUTED))
             card.addView(button(getString(R.string.open_connection_setup), false, ::openConnectionSetupFromSettings), matchButton(12, 60))
@@ -1456,6 +1574,8 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                     AirPlayPersistence.saveAutoStartOnBoot(this, it)
                 }
             }
+            // Head unit: the USB dialog is confirmed by the service that the root setup switches on; no iPhone choice.
+            if (AutoConnectSettings.supported) return@filteredSection
             val autoConfirmActive = UsbPermissionSetup.Permission.ACCESSIBILITY.granted(this)
             toggle(
                 card,
@@ -1486,7 +1606,8 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             }
             card.addView(button("${getString(R.string.choose_iphone_prefix)}${DiPlayPreferences.phoneName(this)}", false) { choosePhone() }, matchButton(12, 60))
         }
-        if (settingsSectionFilter?.contains(SettingsSection.CAR_HOTSPOT_AUTOMATION) != false) hotspotAutomationSettings(content)
+        if (!AutoConnectSettings.supported &&
+            settingsSectionFilter?.contains(SettingsSection.CAR_HOTSPOT_AUTOMATION) != false) hotspotAutomationSettings(content)
         filteredSection(content, SettingsSection.DISPLAY_AND_PERFORMANCE,
             getString(R.string.display_and_performance), R.drawable.ic_dp_display) { card ->
             val appearances = AppAppearance.entries
@@ -1647,7 +1768,9 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             card.addView(label(getString(R.string.nearby_devices_connects_your_iphone_microphone_enables_sir), 16, MUTED))
             card.addView(button(getString(R.string.app_permissions), false) { openSystem(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }, matchButton(16, 60))
             card.addView(button(getString(R.string.bluetooth_settings), false) { openSystem(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }, matchButton(10, 60))
-            card.addView(button(getString(R.string.wireless_connection_help), false) { wirelessHelp() }, matchButton(10, 60))
+            if (!AutoConnectSettings.supported) {
+                card.addView(button(getString(R.string.wireless_connection_help), false) { wirelessHelp() }, matchButton(10, 60))
+            }
             if (AutoConnectSettings.supported) {
                 card.addView(space(16))
                 headUnitSetupCard(card, banner = false)
@@ -1996,6 +2119,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     }
 
     private fun openSetupGuide(fromSettings: Boolean) {
+        if (AutoConnectSettings.supported) return
         setupFromSettings = fromSettings
         setupStep = SetupGuide.STEP_CONNECTION
         page = "setup"
@@ -3162,13 +3286,15 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         val running = CarPlayBackgroundSession.hasSession()
         status?.text = when {
             setupError != null -> getString(R.string.setup_needs_attention)
+            AutoConnectSettings.supported -> ihuStatusText()
             CarPlayBackgroundSession.active -> getString(R.string.carplay_connected)
             running -> getString(R.string.connecting_to_your_iphone)
             DiPlayPreferences.phoneAddress(this) != null -> "${getString(R.string.status_ready_for_prefix)}${DiPlayPreferences.phoneName(this)}"
             else -> getString(R.string.ready_when_you_are)
         }
         if (lastRunning != running) {
-            connectButton?.text = if (running) getString(R.string.open_carplay) else getString(R.string.connect_phone)
+            connectButton?.text = if (running) getString(R.string.open_carplay)
+            else getString(if (AutoConnectSettings.supported) R.string.ihu_connect else R.string.connect_phone)
             disconnectButton?.visibility = if (running) View.VISIBLE else View.GONE
             disconnectButton?.isEnabled = true
             lastRunning = running
@@ -3755,5 +3881,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         private const val NOTE_LINE_GAP_DP = 4
         private const val NOTE_ATTACH_GAP_DP = 6
         private const val SETTINGS_BLOCK_GAP_DP = 18
+        private const val ROOT_RECHECK_MILLIS = 20_000L
     }
 }

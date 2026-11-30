@@ -491,4 +491,13 @@
     <string name="setup_done_title">Усе готово</string>
     <string name="setup_done_description">Під’єднайте iPhone зараз. Цей майстер можна знову відкрити в налаштуваннях.</string>
     <string name="ihu_hotspot_hint">Назва й пароль мають збігатися з точкою доступу самого головного пристрою (Налаштування → Мережа → Точка доступу). Потрібен діапазон 5 ГГц. Збереження тут не змінює точку доступу машини.</string>
+    <string name="ihu_connect">Підключити</string>
+    <string name="ihu_status_waiting">Чекаємо iPhone</string>
+    <string name="ihu_status_connecting">Підключаємося…</string>
+    <string name="ihu_root_refused_title">LivanPlay потрібен доступ root</string>
+    <string name="ihu_root_magisk_text">Дозвольте LivanPlay доступ root у Magisk: Magisk → Суперкористувач → LivanPlay.</string>
+    <string name="ihu_root_open_magisk">Відкрити Magisk</string>
+    <string name="ihu_root_manager_text">Дозвольте LivanPlay доступ root у списку суперкористувачів вашого менеджера root.</string>
+    <string name="ihu_root_missing_title">Root не знайдено</string>
+    <string name="ihu_root_missing_text">CarPlay кабелем працює без root. Бездротовому CarPlay потрібен root, щоб прочитати точку доступу авто. Решту можна налаштувати без root один раз командами через adb:</string>
 </resources>

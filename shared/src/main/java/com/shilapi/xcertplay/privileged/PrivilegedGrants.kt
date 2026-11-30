@@ -7,7 +7,10 @@ import android.net.VpnService
 import android.provider.Settings
 
 /** Rights that the head unit's firmware has no dialog for (or hides behind a dialog the driver cannot reach). */
-enum class Grant { LOCATION, MICROPHONE, DUMP, VPN, WRITE_SETTINGS, OVERLAY }
+enum class Grant { LOCATION, MICROPHONE, DUMP, VPN, WRITE_SETTINGS, OVERLAY, ACCESSIBILITY }
+
+/** The accessibility service that confirms the system's USB dialog (see the app's UsbAutoConfirmService). */
+internal const val USB_CONFIRM_SERVICE = "com.shilapi.xcertplay.UsbAutoConfirmService"
 
 /**
  * Grants missing rights through [PrivilegedAccess] and verifies each one afterwards.
@@ -60,9 +63,19 @@ class PrivilegedGrants internal constructor(
         Grant.VPN -> listOf(PrivilegedCommands.appOpsAllow(packageName, "ACTIVATE_VPN"))
         Grant.WRITE_SETTINGS -> listOf(PrivilegedCommands.appOpsAllow(packageName, "WRITE_SETTINGS"))
         Grant.OVERLAY -> listOf(PrivilegedCommands.appOpsAllow(packageName, "SYSTEM_ALERT_WINDOW"))
+        Grant.ACCESSIBILITY -> listOf(PrivilegedCommands.enableAccessibilityService(packageName, USB_CONFIRM_SERVICE))
     }
 
     companion object {
+        private fun accessibilityServiceOn(context: Context): Boolean = runCatching {
+            val resolver = context.contentResolver
+            if (Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) != 1) return@runCatching false
+            val component = android.content.ComponentName(context.packageName, USB_CONFIRM_SERVICE)
+            val wanted = setOf(component.flattenToString(), component.flattenToShortString())
+            Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+                .split(':').any { entry -> wanted.any { it.equals(entry, ignoreCase = true) } }
+        }.getOrDefault(false)
+
         fun androidCheck(context: Context): (Grant) -> Boolean = { grant ->
             fun has(permission: String) =
                 context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
@@ -74,6 +87,7 @@ class PrivilegedGrants internal constructor(
                 Grant.VPN -> runCatching { VpnService.prepare(context) == null }.getOrDefault(false)
                 Grant.WRITE_SETTINGS -> Settings.System.canWrite(context)
                 Grant.OVERLAY -> Settings.canDrawOverlays(context)
+                Grant.ACCESSIBILITY -> accessibilityServiceOn(context)
             }
         }
     }

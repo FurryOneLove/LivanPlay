@@ -15,7 +15,10 @@ import com.shilapi.xcertplay.connect.IphoneWaitPolicy
 import com.shilapi.xcertplay.connect.PrefsAutoStartStore
 import com.shilapi.xcertplay.connect.WirelessReadiness
 import com.shilapi.xcertplay.transport.IphoneUsbMatcher
+import com.shilapi.xcertplay.orchestration.bondedIphoneCandidateAddresses
 import com.shilapi.xcertplay.orchestration.hasBondedIphone
+import com.shilapi.xcertplay.privileged.RootAvailability
+import com.shilapi.xcertplay.privileged.RootStatus
 import com.shilapi.xcertplay.orchestration.wirelessIphoneAddresses
 
 /** Android-side glue of [AutoStartGate]: reads the links and records the driver's decisions. All no-ops off the head unit. */
@@ -55,9 +58,19 @@ internal object AutoStart {
     private fun adapter(context: Context): BluetoothAdapter? =
         runCatching { context.getSystemService(BluetoothManager::class.java)?.adapter }.getOrNull()
 
-    /** The iPhone allowed to start CarPlay by itself: the chosen one, else the one of the last session, else none. */
-    fun bluetoothTargets(context: Context): Set<String> =
-        AutoStartTargets.select(DiPlayPreferences.phoneAddress(context), lastSessionPhone(context))
+    /**
+     * The iPhones allowed to start CarPlay by itself: the chosen one, else the one of the last session, else
+     * any bonded wireless iPhone candidate (CarPlay iAP2 record or "iPhone" name).
+     */
+    fun bluetoothTargets(context: Context): Set<String> {
+        val chosen = DiPlayPreferences.phoneAddress(context)
+        val last = lastSessionPhone(context)
+        // Only look at the bonded list when it can matter.
+        val candidates = if (chosen.isNullOrBlank() && last.isNullOrBlank()) {
+            bondedIphoneCandidateAddresses(adapter(context)?.let { runCatching { it.bondedDevices }.getOrNull() }.orEmpty(), true)
+        } else emptySet()
+        return AutoStartTargets.select(chosen, last, candidates)
+    }
 
     fun bluetoothState(context: Context): IphoneWaitPolicy.Poll =
         BluetoothLinkProbe.poll(adapter(context), bluetoothTargets(context))
@@ -67,7 +80,8 @@ internal object AutoStart {
         val bonded = adapter(context)?.bondedDevices.orEmpty()
         val paired = bluetoothTargets(context).isNotEmpty() &&
             (!DiPlayPreferences.phoneAddress(context).isNullOrBlank() || hasBondedIphone(bonded, true))
-        val configured = WirelessReadiness.configured(
+        // On the head unit the car hotspot's name and password are read with root right before the start.
+        val configured = (AutoConnectSettings.supported && RootStatus.current(context) == RootAvailability.AVAILABLE) || WirelessReadiness.configured(
             AirPlayPersistence.loadWirelessHotspotMode(context),
             AirPlayPersistence.loadManualHotspotSsid(context), AirPlayPersistence.loadManualHotspotPassphrase(context),
             AirPlayPersistence.loadExistingWifiSsid(context), AirPlayPersistence.loadExistingWifiPassphrase(context),

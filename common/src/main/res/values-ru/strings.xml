@@ -504,4 +504,13 @@
     <string name="retry_carplay_connection">Повторить подключение</string>
     <string name="auto_grant_incomplete">Не все запрошенные разрешения удалось проверить. Посмотрите состояние каждого ниже; включите ADB по сети и повторите или настройте вручную. Уже выданные разрешения сохранены.</string>
     <string name="ihu_hotspot_hint">Имя и пароль должны совпадать с точкой доступа самого головного устройства (Настройки → Сеть → Точка доступа). Нужен диапазон 5 ГГц. Сохранение здесь не меняет точку доступа машины.</string>
+    <string name="ihu_connect">Подключить</string>
+    <string name="ihu_status_waiting">Ждём iPhone</string>
+    <string name="ihu_status_connecting">Подключаемся…</string>
+    <string name="ihu_root_refused_title">LivanPlay нужен доступ root</string>
+    <string name="ihu_root_magisk_text">Разрешите LivanPlay доступ root в Magisk: Magisk → Суперпользователь → LivanPlay.</string>
+    <string name="ihu_root_open_magisk">Открыть Magisk</string>
+    <string name="ihu_root_manager_text">Разрешите LivanPlay доступ root в списке суперпользователей вашего менеджера root.</string>
+    <string name="ihu_root_missing_title">Root не найден</string>
+    <string name="ihu_root_missing_text">CarPlay по кабелю работает без root. Беспроводному CarPlay нужен root, чтобы прочитать точку доступа автомобиля. Остальное можно настроить без root один раз командами через adb:</string>
 </resources>

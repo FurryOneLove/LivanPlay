@@ -65,4 +65,14 @@ class PrivilegedCommandsTest {
             try { PrivilegedCommands.setInstaller("a.b", bad, true); throw AssertionError(bad) } catch (_: IllegalArgumentException) {}
         }
     }
+
+    @Test fun accessibilityCommandAppendsTheServiceAndSwitchesAccessibilityOn() {
+        val command = PrivilegedCommands.enableAccessibilityService("ru.who.livanplay", "com.shilapi.xcertplay.UsbAutoConfirmService")
+        assertTrue(command.contains("'ru.who.livanplay/com.shilapi.xcertplay.UsbAutoConfirmService'"))
+        assertTrue(command.contains("settings get secure enabled_accessibility_services"))
+        assertTrue(command.contains("settings put secure accessibility_enabled 1"))
+        assertTrue(!command.contains("\n"))
+        try { PrivilegedCommands.enableAccessibilityService("x'; reboot", "a.b"); throw AssertionError("accepted") }
+        catch (_: IllegalArgumentException) {}
+    }
 }

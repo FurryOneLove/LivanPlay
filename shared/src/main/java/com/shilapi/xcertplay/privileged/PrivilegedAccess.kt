@@ -32,6 +32,44 @@ internal class PrefsRootState(context: Context) : RootState {
         set(value) { prefs.edit().putBoolean("root_granted_forever", value).apply() }
 }
 
+/** What the app knows about root on this head unit without asking for it. */
+enum class RootAvailability {
+    /** A root session opened before and nothing refused it since. */
+    AVAILABLE,
+
+    /** `su` exists but the request was refused (Magisk policy "deny", also after the 10 s prompt timeout). */
+    REFUSED,
+
+    /** No `su` binary at all. */
+    MISSING,
+
+    /** `su` exists and root was not tried yet, or the last answer is stale. */
+    UNKNOWN,
+}
+
+object RootStatus {
+    fun classify(suExists: Boolean, granted: Boolean, denied: Boolean): RootAvailability = when {
+        !suExists -> RootAvailability.MISSING
+        denied -> RootAvailability.REFUSED
+        granted -> RootAvailability.AVAILABLE
+        else -> RootAvailability.UNKNOWN
+    }
+
+    @androidx.annotation.VisibleForTesting
+    @Volatile
+    var override: RootAvailability? = null
+
+    /** Cheap: two preference reads and a file check. */
+    fun current(context: Context): RootAvailability {
+        override?.let { return it }
+        val state = PrefsRootState(context)
+        return classify(RootShell.suExists(), state.granted, state.denied)
+    }
+
+    /** The package of the Magisk manager, whose launch intent leads to the superuser list. */
+    const val MAGISK_PACKAGE = "com.topjohnwu.magisk"
+}
+
 /** The row of Magisk's `policies` table for this app. */
 internal object MagiskPolicy {
     /** [uid] is the app's uid; `magisk --sqlite` prints a row as `policy=2|until=0`. */

@@ -514,4 +514,13 @@
     <string name="setup_done_title">準備就緒</string>
     <string name="setup_done_description">現在連線你的 iPhone。之後可在設定中再次開啟本精靈。</string>
     <string name="ihu_hotspot_hint">名稱和密碼必須與車機本身的熱點一致（設定 → 網路 → 熱點）。熱點需使用 5 GHz 頻段。儲存在此處不會變更車機的熱點。</string>
+    <string name="ihu_connect">連接</string>
+    <string name="ihu_status_waiting">等待 iPhone</string>
+    <string name="ihu_status_connecting">正在連接…</string>
+    <string name="ihu_root_refused_title">LivanPlay 需要 root 權限</string>
+    <string name="ihu_root_magisk_text">請在 Magisk 中允許 LivanPlay 使用 root：Magisk → 超級使用者 → LivanPlay。</string>
+    <string name="ihu_root_open_magisk">開啟 Magisk</string>
+    <string name="ihu_root_manager_text">請在 root 管理器的超級使用者清單中允許 LivanPlay 使用 root。</string>
+    <string name="ihu_root_missing_title">未找到 root</string>
+    <string name="ihu_root_missing_text">有線 CarPlay 無需 root 即可使用。無線 CarPlay 需要 root 才能讀取車機熱點。其餘設定可在無 root 的情況下透過 adb 一次性執行以下指令完成：</string>
 </resources>

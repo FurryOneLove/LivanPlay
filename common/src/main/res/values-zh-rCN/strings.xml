@@ -514,4 +514,13 @@
     <string name="setup_done_title">准备就绪</string>
     <string name="setup_done_description">现在连接你的 iPhone。之后可在设置中再次打开本向导。</string>
     <string name="ihu_hotspot_hint">名称和密码必须与车机自身的热点一致（设置 → 网络 → 热点）。热点需使用 5 GHz 频段。在此保存不会更改车机的热点。</string>
+    <string name="ihu_connect">连接</string>
+    <string name="ihu_status_waiting">等待 iPhone</string>
+    <string name="ihu_status_connecting">正在连接…</string>
+    <string name="ihu_root_refused_title">LivanPlay 需要 root 权限</string>
+    <string name="ihu_root_magisk_text">请在 Magisk 中允许 LivanPlay 使用 root：Magisk → 超级用户 → LivanPlay。</string>
+    <string name="ihu_root_open_magisk">打开 Magisk</string>
+    <string name="ihu_root_manager_text">请在 root 管理器的超级用户列表中允许 LivanPlay 使用 root。</string>
+    <string name="ihu_root_missing_title">未找到 root</string>
+    <string name="ihu_root_missing_text">有线 CarPlay 无需 root 即可使用。无线 CarPlay 需要 root 才能读取车机热点。其余设置可在无 root 的情况下通过 adb 一次性运行以下命令完成：</string>
 </resources>

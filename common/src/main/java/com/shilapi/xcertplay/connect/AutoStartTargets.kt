@@ -3,13 +3,15 @@ package com.shilapi.xcertplay.connect
 /** Which iPhone may start CarPlay over Bluetooth on its own. Pure. */
 object AutoStartTargets {
     /**
-     * The explicitly chosen phone; with none chosen, only the iPhone that last had an active session.
-     * Empty when neither is known: wireless then never starts by itself.
+     * The explicitly chosen phone; with none chosen, the iPhone that last had an active session; with neither,
+     * every bonded device that looks like a wireless iPhone ([bondedCandidates]: the CarPlay iAP2 record or an
+     * "iPhone" name), so a fresh install needs no choice. Empty when nothing qualifies: wireless then never
+     * starts by itself.
      */
-    fun select(chosen: String?, lastSession: String?): Set<String> {
+    fun select(chosen: String?, lastSession: String?, bondedCandidates: Collection<String> = emptyList()): Set<String> {
         chosen?.takeIf { it.isNotBlank() }?.let { return setOf(it.uppercase()) }
         lastSession?.takeIf { it.isNotBlank() }?.let { return setOf(it.uppercase()) }
-        return emptySet()
+        return bondedCandidates.filter { it.isNotBlank() }.mapTo(linkedSetOf()) { it.uppercase() }
     }
 
     /** A Bluetooth event of [address] counts only when it is one of the auto-start [targets]. */
