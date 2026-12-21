@@ -1,6 +1,8 @@
 # Privacy and diagnostics
 
-DiPlay's product flow uses local authentication and a direct USB/Wi-Fi connection to the iPhone. No account, remote authentication service or automatic diagnostic upload is used. The iPhone's CarPlay apps have their own internet and privacy behavior.
+LivanPlay checks the public FurryOneLove/LivanPlay release list on GitHub when opened and idle. Successful automatic checks are spaced at least 24 hours apart. Failed checks can retry after 15 minutes while the app is open. GitHub receives the IP address and an HTTP user agent with the app version. The app stores the check time and offered version locally. The check sends no diagnostic log, phone address or vehicle identifier. Downloading an update contacts GitHub and its asset hosts after you choose Download.
+
+LivanPlay’s product flow uses local authentication and a direct USB/Wi-Fi connection to the iPhone. No account, remote authentication service or automatic diagnostic upload is used. The iPhone's CarPlay apps have their own internet and privacy behavior.
 
 The head unit stores app preferences, paired-device selections, pairing data and bounded diagnostic logs in app storage. Authentication and pairing material are kept out of Android backup. Uninstalling removes app-private data; exported reports in Downloads remain until you delete them.
 
