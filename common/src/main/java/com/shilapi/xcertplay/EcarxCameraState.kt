@@ -32,6 +32,7 @@ object EcarxCameraState {
     private val main = Handler(Looper.getMainLooper())
     private val listeners = LinkedHashSet<(Boolean) -> Unit>()
     private val openCameras = HashSet<Int>()
+    private var evsEventSeq = 0L
     @Volatile private var reverseGear = false
     private var started = false
     private var evs: Any? = null
@@ -106,13 +107,22 @@ object EcarxCameraState {
     private fun syncEvs() {
         val instance = evs ?: return
         val isOpened = instance.javaClass.getMethod("isCameraOpened", Int::class.javaPrimitiveType)
-        val opened = EVS_CAMERA_IDS.filter { runCatching { isOpened.invoke(instance, it) as? Boolean }.getOrNull() == true }
-        val before = active()
-        synchronized(openCameras) {
-            openCameras.clear()
-            openCameras.addAll(opened)
+        val seqBefore = synchronized(openCameras) { evsEventSeq }
+        val readings = EVS_CAMERA_IDS.associateWith { id ->
+            runCatching { isOpened.invoke(instance, id) as? Boolean }.getOrNull()
         }
-        if (before != active()) notifyChanged()
+        val changedState: Boolean? = synchronized(openCameras) {
+            // If an observer callback updated openCameras while IPC was in flight, do not overwrite it.
+            if (evsEventSeq != seqBefore) return
+            val before = openCameras.isNotEmpty() || reverseGear
+            for ((id, opened) in readings) {
+                // Transient IPC/reflection failure (null) must not wipe a known-open camera.
+                if (opened == true) openCameras.add(id) else if (opened == false) openCameras.remove(id)
+            }
+            val after = openCameras.isNotEmpty() || reverseGear
+            if (before != after) after else null
+        }
+        if (changedState != null) notifyChanged(changedState)
     }
 
     private fun handleObserver(proxy: Any, method: Method, args: Array<out Any?>?): Any? {
@@ -121,9 +131,14 @@ object EcarxCameraState {
                 val id = (args?.getOrNull(0) as? Int) ?: return null
                 val opened = method.name == "onEvsCameraOpened"
                 Log.i(TAG, "EVS camera id=$id ${if (opened) "opened" else "closed"}")
-                val before = active()
-                synchronized(openCameras) { if (opened) openCameras.add(id) else openCameras.remove(id) }
-                if (before != active()) notifyChanged()
+                val changedState: Boolean? = synchronized(openCameras) {
+                    evsEventSeq += 1
+                    val before = openCameras.isNotEmpty() || reverseGear
+                    if (opened) openCameras.add(id) else openCameras.remove(id)
+                    val after = openCameras.isNotEmpty() || reverseGear
+                    if (before != after) after else null
+                }
+                if (changedState != null) notifyChanged(changedState)
                 return null
             }
             "hashCode" -> return System.identityHashCode(proxy)
@@ -188,55 +203,87 @@ object EcarxCameraState {
     }
 
     private fun onGear(value: Int) {
-        val before = active()
-        reverseGear = value == GEAR_REVERSE
-        Log.i(TAG, "gear selection=$value reverse=$reverseGear")
-        if (before != active()) notifyChanged()
+        val changedState: Boolean? = synchronized(openCameras) {
+            val before = openCameras.isNotEmpty() || reverseGear
+            reverseGear = value == GEAR_REVERSE
+            Log.i(TAG, "gear selection=$value reverse=$reverseGear")
+            val after = openCameras.isNotEmpty() || reverseGear
+            if (before != after) after else null
+        }
+        if (changedState != null) notifyChanged(changedState)
     }
 
-    private fun notifyChanged() {
-        val state = active()
+    private fun notifyChanged(state: Boolean = active()) {
         onMain { listeners.toList().forEach { runCatching { it(state) }.onFailure { e -> Log.w(TAG, "listener failed: $e") } } }
     }
 
     // --- Deferred launches: nothing may raise an activity over an open camera. ---
 
-    private var pendingLaunch: Pair<Context, Intent>? = null
+    private data class LaunchRequest(val app: Context, val intent: Intent, val targets: Set<String>, val id: Long)
+    private val latestLaunch = java.util.concurrent.atomic.AtomicLong()
+    private var pendingTimer: Runnable? = null
     private val launchWhenClosed: (Boolean) -> Unit = { active ->
-        main.removeCallbacks(runPending)
-        if (!active) main.postDelayed(runPending, EcarxCameraPolicy.RETURN_DELAY_MILLIS)
+        deferredLaunch.onCameraChanged(active)
     }
-    private val runPending = Runnable {
-        val pending = pendingLaunch ?: return@Runnable
-        if (isActive(pending.first)) return@Runnable
-        pendingLaunch = null
-        unsubscribe(launchWhenClosed)
-        // An automatic launch waited for the camera: the toggle or a manual stop may have changed meanwhile.
-        if (!AutoStart.deferredLaunchAllowed(pending.first, pending.second)) {
-            Log.i(TAG, "camera closed, deferred auto-start dropped (disabled or stopped by the driver)")
-            return@Runnable
-        }
-        Log.i(TAG, "camera closed, starting deferred launch ${pending.second.component?.shortClassName}")
-        runCatching { pending.first.startActivity(pending.second) }
-            .onFailure { Log.w(TAG, "deferred launch failed: $it") }
+    private val deferredLaunch: DeferredCameraLaunch<LaunchRequest> by lazy {
+        DeferredCameraLaunch(
+            isCameraActive = { active() },
+            refreshCamera = { refresh() },
+            scheduleTimer = { delayMillis, action ->
+                lateinit var task: Runnable
+                task = Runnable {
+                    if (pendingTimer === task) pendingTimer = null
+                    action()
+                }
+                pendingTimer = task
+                main.postDelayed(task, delayMillis)
+            },
+            cancelTimer = {
+                pendingTimer?.let(main::removeCallbacks)
+                pendingTimer = null
+            },
+            onSubscribe = { listeners.add(launchWhenClosed) },
+            onUnsubscribe = { listeners.remove(launchWhenClosed) },
+            isStillAllowed = { request ->
+                request.id == latestLaunch.get() &&
+                    AutoStart.deferredLaunchAllowed(request.app, request.intent, request.targets)
+            },
+            launch = { (app, intent) ->
+                Log.i(TAG, "camera closed, starting deferred launch ${intent.component?.shortClassName}")
+                runCatching { app.startActivity(intent) }
+                    .onFailure { Log.w(TAG, "deferred launch failed: $it") }
+            },
+            onDropped = {
+                Log.i(TAG, "camera closed, deferred launch no longer applicable")
+            },
+        )
     }
 
-    /**
-     * Starts [intent] now, or after the camera closes when it is open. Returns true when it was deferred.
-     * A later deferred launch replaces an earlier one.
-     */
+    /** Serialize watcher requests with UI launches and the camera return timer. */
     @JvmStatic
-    fun launchOrDefer(context: Context, intent: Intent): Boolean {
+    fun launchOrDefer(context: Context, intent: Intent, targetAddress: String? = null) {
         val app = context.applicationContext
-        if (!EcarxCameraPolicy.shouldDeferLaunch(isActive(app))) {
-            context.startActivity(intent)
-            return false
-        }
-        Log.i(TAG, "camera open, deferring launch ${intent.component?.shortClassName}")
+        val id = latestLaunch.incrementAndGet()
+        val wasActive = isActive(app)
+        val queued = Looper.myLooper() != Looper.getMainLooper()
         onMain {
-            pendingLaunch = app to intent
-            listeners.add(launchWhenClosed)
+            if (id != latestLaunch.get()) return@onMain
+            if (!wasActive && !EcarxCameraPolicy.shouldDeferLaunch(isActive(app))) {
+                deferredLaunch.cancel()
+                if (queued) {
+                    runCatching { context.startActivity(intent) }
+                        .onFailure { Log.w(TAG, "queued launch failed", it) }
+                } else context.startActivity(intent)
+                return@onMain
+            }
+            val targets = when {
+                !intent.getBooleanExtra(AutoStart.EXTRA_AUTO_START, false) -> emptySet()
+                intent.action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED -> emptySet()
+                targetAddress != null -> setOf(targetAddress.uppercase())
+                else -> AutoStart.bluetoothTargets(app)
+            }
+            Log.i(TAG, "camera open, deferring launch ${intent.component?.shortClassName}")
+            deferredLaunch.defer(LaunchRequest(app, Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), targets, id))
         }
-        return true
     }
 }

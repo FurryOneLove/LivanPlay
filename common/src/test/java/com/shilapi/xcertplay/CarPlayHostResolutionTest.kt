@@ -59,6 +59,7 @@ class CarPlayHostResolutionTest {
     }
 
     @Test fun decoderFrameRateAlsoGatesTheEnlargedStream() {
+        AirPlayPersistence.saveWiredFps(activity, 60)
         decoder(maxWidth = 3840, maxHeight = 2160, maxFps = 30.0)
         assertEquals(1920, config(160).main.widthPixels)
     }

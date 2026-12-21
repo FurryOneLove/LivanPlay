@@ -3,14 +3,28 @@ package com.shilapi.xcertplay.connect
 /** Which iPhone may start CarPlay over Bluetooth on its own. Pure. */
 object AutoStartTargets {
     /**
-     * The explicitly chosen phone; with none chosen, the iPhone that last had an active session; with neither,
-     * every bonded device that looks like a wireless iPhone ([bondedCandidates]: the CarPlay iAP2 record or an
-     * "iPhone" name), so a fresh install needs no choice. Empty when nothing qualifies: wireless then never
-     * starts by itself.
+     * The explicitly chosen phone; with none chosen, the iPhone that last had an active session (unless
+     * [bondedAddresses] is available and confirms that phone is no longer bonded); with neither, every bonded
+     * device that looks like a wireless iPhone ([bondedCandidates]: the CarPlay iAP2 record or an "iPhone"
+     * name), so a fresh install needs no choice. Empty when nothing qualifies: wireless then never starts by
+     * itself.
+     *
+     * [bondedAddresses] must be null whenever Bluetooth is off or the bonded list could not be read reliably:
+     * a temporary read failure must never be treated as an unbond.
      */
-    fun select(chosen: String?, lastSession: String?, bondedCandidates: Collection<String> = emptyList()): Set<String> {
+    fun select(
+        chosen: String?,
+        lastSession: String?,
+        bondedCandidates: Collection<String> = emptyList(),
+        bondedAddresses: Set<String>? = null,
+    ): Set<String> {
         chosen?.takeIf { it.isNotBlank() }?.let { return setOf(it.uppercase()) }
-        lastSession?.takeIf { it.isNotBlank() }?.let { return setOf(it.uppercase()) }
+        lastSession?.takeIf { it.isNotBlank() }?.let { last ->
+            val normalized = last.uppercase()
+            if (bondedAddresses == null || bondedAddresses.any { it.equals(normalized, ignoreCase = true) }) {
+                return setOf(normalized)
+            }
+        }
         return bondedCandidates.filter { it.isNotBlank() }.mapTo(linkedSetOf()) { it.uppercase() }
     }
 

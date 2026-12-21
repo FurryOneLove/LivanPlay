@@ -30,37 +30,69 @@ class AutoStartGate(
 
     @Synchronized
     fun onUsbIphone(enabled: Boolean, hostAlive: Boolean): Decision {
+        val now = elapsedRealtime()
         var state = current()
-        // An attach is a present reading: the absence timer starts over.
-        if (state.usbDownSince != AutoStartState.NEVER) {
-            state = state.copy(usbDownSince = AutoStartState.NEVER).also(store::save)
-        }
+        val resolved = resolveUsbReturn(state, now)
+        if (resolved != state) state = resolved.also(store::save)
         return decide(state, enabled, hostAlive, state.blockedUsb, Mode.WIRED)
     }
 
     /** A Bluetooth NOT_CONNECTED to CONNECTED change of the paired iPhone, or one already connected at start. */
     @Synchronized
     fun onBtEdge(enabled: Boolean, hostAlive: Boolean, usbPresent: Boolean, wirelessPossible: Boolean): Decision {
+        val now = elapsedRealtime()
         var state = current()
-        // A connected edge ends any unbroken "not connected" run.
-        if (state.btDownSince != AutoStartState.NEVER) {
-            state = state.copy(btDownSince = AutoStartState.NEVER).also(store::save)
-        }
+        var resolved = resolveBtReturn(state, now)
+        if (usbPresent) resolved = resolveUsbReturn(resolved, now)
+        if (resolved != state) state = resolved.also(store::save)
         // Right after a manual stop the iPhone's link flaps: no edge counts.
-        if (enabled && !hostAlive && recentManualStop(state)) return Decision.Ignore(Reason.MANUAL_STOP)
+        if (enabled && !hostAlive && recentManualStop(state, now)) return Decision.Ignore(Reason.MANUAL_STOP)
         if (usbPresent) return decide(state, enabled, hostAlive, state.blockedUsb, Mode.WIRED)
         if (!wirelessPossible && enabled && !hostAlive) return Decision.Ignore(Reason.WIRELESS_NOT_READY)
         return decide(state, enabled, hostAlive, state.blockedBluetooth, Mode.WIRELESS)
     }
 
-    private fun recentManualStop(state: AutoStartState): Boolean {
+    /**
+     * Pure preview of [onBtEdge] without consuming the launch budget or recording a launch timestamp.
+     * Used before a delayed wireless settle so cancelled launches do not spend budget slots.
+     */
+    @Synchronized
+    fun previewBtEdge(enabled: Boolean, hostAlive: Boolean, usbPresent: Boolean, wirelessPossible: Boolean): Decision {
         val now = elapsedRealtime()
+        var state = resolveBtReturn(current(), now)
+        if (usbPresent) state = resolveUsbReturn(state, now)
+        if (enabled && !hostAlive && recentManualStop(state, now)) return Decision.Ignore(Reason.MANUAL_STOP)
+        if (usbPresent) return decide(state, enabled, hostAlive, state.blockedUsb, Mode.WIRED, commit = false)
+        if (!wirelessPossible && enabled && !hostAlive) return Decision.Ignore(Reason.WIRELESS_NOT_READY)
+        return decide(state, enabled, hostAlive, state.blockedBluetooth, Mode.WIRELESS, commit = false)
+    }
+
+    private fun recentManualStop(state: AutoStartState, now: Long = elapsedRealtime()): Boolean {
         return state.lastManualStopAt != AutoStartState.NEVER && now >= state.lastManualStopAt &&
             now - state.lastManualStopAt < BT_IGNORE_AFTER_STOP_MILLIS
     }
 
+    private fun resolveUsbReturn(state: AutoStartState, now: Long): AutoStartState {
+        if (state.usbDownSince == AutoStartState.NEVER) return state
+        val expired = state.blockedUsb && now >= state.usbDownSince && now - state.usbDownSince >= USB_ABSENT_MILLIS
+        return state.copy(
+            usbDownSince = AutoStartState.NEVER,
+            blockedUsb = state.blockedUsb && !expired,
+        )
+    }
+
+    private fun resolveBtReturn(state: AutoStartState, now: Long): AutoStartState {
+        if (state.btDownSince == AutoStartState.NEVER) return state
+        val expired = state.blockedBluetooth && now >= state.btDownSince && now - state.btDownSince >= BT_ABSENT_MILLIS
+        return state.copy(
+            btDownSince = AutoStartState.NEVER,
+            blockedBluetooth = state.blockedBluetooth && !expired,
+        )
+    }
+
     private fun decide(
         state: AutoStartState, enabled: Boolean, hostAlive: Boolean, blocked: Boolean, mode: Mode,
+        commit: Boolean = true,
     ): Decision {
         if (!enabled) return Decision.Ignore(Reason.DISABLED)
         if (hostAlive) return Decision.Ignore(Reason.HOST_ALIVE)
@@ -72,10 +104,12 @@ class AutoStartGate(
         val cableAfterWireless = mode == Mode.WIRED && state.lastLaunchMode == MODE_WIRELESS
         if (!cableAfterWireless && state.lastLaunchAt != AutoStartState.NEVER && now >= state.lastLaunchAt &&
             now - state.lastLaunchAt < MIN_INTERVAL_MILLIS) return Decision.Ignore(Reason.RECENT_LAUNCH)
-        store.save(state.copy(
-            launches = recent + now, lastLaunchAt = now,
-            lastLaunchMode = if (mode == Mode.WIRED) MODE_WIRED else MODE_WIRELESS,
-        ))
+        if (commit) {
+            store.save(state.copy(
+                launches = recent + now, lastLaunchAt = now,
+                lastLaunchMode = if (mode == Mode.WIRED) MODE_WIRED else MODE_WIRELESS,
+            ))
+        }
         return Decision.Launch(mode)
     }
 
@@ -106,7 +140,8 @@ class AutoStartGate(
         val state = current()
         val now = elapsedRealtime()
         if (present) {
-            if (state.usbDownSince != AutoStartState.NEVER) store.save(state.copy(usbDownSince = AutoStartState.NEVER))
+            val next = resolveUsbReturn(state, now)
+            if (next != state) store.save(next)
             return
         }
         val since = if (state.usbDownSince == AutoStartState.NEVER || now < state.usbDownSince) now else state.usbDownSince
@@ -125,7 +160,8 @@ class AutoStartGate(
         val state = current()
         val now = elapsedRealtime()
         if (connected) {
-            if (state.btDownSince != AutoStartState.NEVER) store.save(state.copy(btDownSince = AutoStartState.NEVER))
+            val next = resolveBtReturn(state, now)
+            if (next != state) store.save(next)
             return
         }
         val since = if (state.btDownSince == AutoStartState.NEVER || now < state.btDownSince) now else state.btDownSince

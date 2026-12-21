@@ -174,6 +174,10 @@
     <string name="exit_application">SALIR DE LA APLICACIÓN</string>
     <string name="finish_setup_save_your_hotspot_details_to_use_this_mode">Finalizar configuración · Guarda los datos de tu punto de acceso para usar este modo.</string>
     <string name="frame_rate">Frecuencia de imágenes</string>
+    <string name="settings_frame_rate_usb">Frecuencia de imágenes por USB</string>
+    <string name="settings_frame_rate_usb_hint">Se aplica en la próxima conexión.</string>
+    <string name="settings_frame_rate_wifi">Frecuencia de imágenes por Wi-Fi</string>
+    <string name="settings_frame_rate_wifi_hint">30 img/s puede reducir el calentamiento y el consumo de batería del iPhone. Se aplica en la próxima conexión.</string>
     <string name="full_screen">Pantalla completa</string>
     <string name="adapt_pip_resolution">Adaptar resolución en multiventana</string>
     <string name="adapt_pip_resolution_description">Vuelva a conectar CarPlay para adaptar la resolución al aspecto de multiventana o PiP. Déjelo desactivado para un escalado instantáneo por GPU sin demora.</string>

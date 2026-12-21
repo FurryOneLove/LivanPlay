@@ -175,6 +175,10 @@
     <string name="exit_application">結束 App</string>
     <string name="finish_setup_save_your_hotspot_details_to_use_this_mode">完成設定 · 儲存熱點資訊以使用此模式。</string>
     <string name="frame_rate">影格率</string>
+    <string name="settings_frame_rate_usb">USB 影格率</string>
+    <string name="settings_frame_rate_usb_hint">將於下次連線時生效。</string>
+    <string name="settings_frame_rate_wifi">Wi-Fi 影格率</string>
+    <string name="settings_frame_rate_wifi_hint">30 fps 可能有助於降低 iPhone 發熱與耗電。將於下次連線時生效。</string>
     <string name="full_screen">全螢幕顯示</string>
     <string name="adapt_pip_resolution">畫中畫與分割畫面自適應</string>
     <string name="adapt_pip_resolution_description">切換至桌面畫中畫或分割畫面浮動小視窗時，自動斷開重連以適應視窗解析度，消除上下左右黑邊。保持關閉可實現 0 毫秒 GPU 秒級自適應且不重連。</string>

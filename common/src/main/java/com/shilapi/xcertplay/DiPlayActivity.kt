@@ -1677,7 +1677,36 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 { AirPlayPersistence.loadDisplayScalePercent(this) }, reconnects = true,
                 save = { AirPlayPersistence.saveDisplayScalePercent(this, it) },
             )
-            choice(card, getString(R.string.frame_rate), listOf(getString(R.string.s_30_fps_lighter_load), getString(R.string.s_60_fps_smoother_motion)), if (AirPlayPersistence.loadFps(this) == 60) 1 else 0) { AirPlayPersistence.saveFps(this, if (it == 1) 60 else 30) }
+            val fpsOptions = listOf(
+                getString(R.string.s_30_fps_lighter_load),
+                getString(R.string.s_60_fps_smoother_motion),
+            )
+            choice(
+                card,
+                getString(R.string.settings_frame_rate_usb),
+                fpsOptions,
+                if (AirPlayPersistence.loadWiredFps(this) == 60) 1 else 0,
+                reconnects = false,
+            ) {
+                AirPlayPersistence.saveWiredFps(this, if (it == 1) 60 else 30)
+                markReconnectNeeded()
+            }
+            card.addView(label(getString(R.string.settings_frame_rate_usb_hint), 14, MUTED).apply {
+                setPadding(0, 0, 0, dp(12))
+            })
+            choice(
+                card,
+                getString(R.string.settings_frame_rate_wifi),
+                fpsOptions,
+                if (AirPlayPersistence.loadWirelessFps(this) == 60) 1 else 0,
+                reconnects = false,
+            ) {
+                AirPlayPersistence.saveWirelessFps(this, if (it == 1) 60 else 30)
+                markReconnectNeeded()
+            }
+            card.addView(label(getString(R.string.settings_frame_rate_wifi_hint), 14, MUTED).apply {
+                setPadding(0, 0, 0, dp(12))
+            })
             carPlayDockControl(card)
             addSystemBarControls(
                 hideTopBar = AirPlayPersistence.loadHideTopBar(this),
@@ -3329,7 +3358,12 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                     appendLine("Location reporting: ${if (AirPlayPersistence.loadLocationReportingEnabled(appContext)) "on" else "off"}")
                     appendLine("Authentication: local experimental beta identity; no remote fallback")
                     appendLine("CarPlay setup: ${if (setupError == null) "ready" else "authentication unavailable"}")
-                    appendLine("Saved video preference (may differ from active session): ${if (AirPlayPersistence.loadHevcEnabled(appContext)) "HEVC" else "H.264"}; ${AirPlayPersistence.loadFps(appContext)} fps")
+                    appendLine(
+                        "Saved video preference (may differ from active session): " +
+                            "${if (AirPlayPersistence.loadHevcEnabled(appContext)) "HEVC" else "H.264"}; " +
+                            "usb=${AirPlayPersistence.loadWiredFps(appContext)} fps; " +
+                            "wifi=${AirPlayPersistence.loadWirelessFps(appContext)} fps",
+                    )
                     appendLine("CarPlay size: ${com.shilapi.xcertplay.airplay.CarPlaySize.fromWidthMillimeters(AirPlayPersistence.loadWidthPhysicalMm(appContext)).label}")
                     appendLine("Saved resolution preference (may differ from active session): ${AirPlayPersistence.loadDisplayScalePercent(appContext)}%")
                     appendLine("Session: ${if (CarPlayBackgroundSession.active) "active" else if (CarPlayBackgroundSession.hasSession()) "connecting" else "stopped"}")

@@ -371,7 +371,9 @@ class CarPlayHostActivity : ComponentActivity() {
     private var manufacturer = AirPlayPersistence.DEFAULT_MANUFACTURER
     private var model = AirPlayPersistence.DEFAULT_MODEL
     private var oemLabel = AirPlayPersistence.DEFAULT_OEM_LABEL
-    private var fps = AirPlayDisplaySettings.DEFAULT_FPS
+    private var wiredFps = AirPlayDisplaySettings.DEFAULT_FPS
+    private var wirelessFps = AirPlayDisplaySettings.MIN_FPS
+    private fun activeTransportFps(): Int = if (wirelessEnabled) wirelessFps else wiredFps
     private var widthPhysicalMm = AirPlayDisplaySettings.DEFAULT_WIDTH_PHYSICAL_MM
     private var physicalSizeBasis = AirPlayDisplaySettings.DEFAULT_PHYSICAL_SIZE_BASIS
     private var maximumDetectedWidthPixels = 0
@@ -737,7 +739,8 @@ class CarPlayHostActivity : ComponentActivity() {
         manufacturer = AirPlayPersistence.loadManufacturer(this)
         model = AirPlayPersistence.loadModel(this)
         oemLabel = AirPlayPersistence.loadOemLabel(this)
-        fps = AirPlayPersistence.loadFps(this)
+        wiredFps = AirPlayPersistence.loadWiredFps(this)
+        wirelessFps = AirPlayPersistence.loadWirelessFps(this)
         widthPhysicalMm = AirPlayPersistence.loadWidthPhysicalMm(this)
         physicalSizeBasis = AirPlayPersistence.loadPhysicalSizeBasis(this)
         AirPlayPersistence.loadMaximumDetectedDisplay(this).let { (width, height) ->
@@ -1430,14 +1433,20 @@ class CarPlayHostActivity : ComponentActivity() {
             text = getString(R.string.retry_carplay_connection)
             visibility = View.GONE
             setOnClickListener {
-                if (!CarPlayBackgroundSession.isOwner(this@CarPlayHostActivity) ||
+                if (!CarPlayBackgroundSession.canControl(this@CarPlayHostActivity) ||
                     shuttingDown.get() || menuOpen || handshakeResetInProgress) return@setOnClickListener
                 cancelIphoneWait(reset = true)
                 startupRetryBudget.manualRetry()
                 startupRetryStopped = false
                 reconnectAttempts = 0
                 visibility = View.GONE
-                restartCarPlay(getString(R.string.connecting_to_your_iphone))
+                val stage = getString(R.string.connecting_to_your_iphone)
+                if (controller != null) {
+                    restartCarPlay(stage)
+                } else {
+                    setConnectionStage(stage)
+                    maybeStartCarPlay()
+                }
             }
             startupRetryButton = this
         }
@@ -1870,17 +1879,18 @@ class CarPlayHostActivity : ComponentActivity() {
             ),
         )
 
+        val fpsSteps = (
+            AirPlayDisplaySettings.MIN_FPS..AirPlayDisplaySettings.MAX_FPS
+            step AirPlayDisplaySettings.FPS_STEP
+            ).toList()
         content.addView(
             buildStepSliderSection(
-                title = getString(R.string.frame_rate),
-                values = (
-                    AirPlayDisplaySettings.MIN_FPS..AirPlayDisplaySettings.MAX_FPS
-                    step AirPlayDisplaySettings.FPS_STEP
-                    ).toList(),
-                selectedValue = fps,
+                title = getString(R.string.settings_frame_rate_usb),
+                values = fpsSteps,
+                selectedValue = wiredFps,
                 label = { "$it fps" },
                 onValueChanged = { value ->
-                    fps = value
+                    wiredFps = value
                     updateResolutionMenu()
                 },
             ),
@@ -1888,6 +1898,22 @@ class CarPlayHostActivity : ComponentActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(24) },
+        )
+        content.addView(
+            buildStepSliderSection(
+                title = getString(R.string.settings_frame_rate_wifi),
+                values = fpsSteps,
+                selectedValue = wirelessFps,
+                label = { "$it fps" },
+                onValueChanged = { value ->
+                    wirelessFps = value
+                    updateResolutionMenu()
+                },
+            ),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(16) },
         )
 
         content.addView(
@@ -2161,7 +2187,8 @@ class CarPlayHostActivity : ComponentActivity() {
         AirPlayPersistence.saveAdvancedAudioChannelMapping(this, advancedAudioChannelMapping)
         AirPlayPersistence.saveDisplayScaleTenths(this, displayScaleTenths)
         AirPlayPersistence.saveDisplayScalePercent(this, displayScalePercent)
-        AirPlayPersistence.saveFps(this, fps)
+        AirPlayPersistence.saveWiredFps(this, wiredFps)
+        AirPlayPersistence.saveWirelessFps(this, wirelessFps)
         AirPlayPersistence.saveWidthPhysicalMm(this, widthPhysicalMm)
         AirPlayPersistence.savePhysicalSizeBasis(this, physicalSizeBasis)
         AirPlayPersistence.saveHevcEnabled(this, hevcEnabled)
@@ -3235,7 +3262,7 @@ class CarPlayHostActivity : ComponentActivity() {
                     widthPixels = native.width,
                     heightPixels = native.height,
                     widthPhysicalMm = widthPhysicalMm,
-                    fps = fps,
+                    fps = activeTransportFps(),
                 ),
                 displayScalePercent,
             )
@@ -3257,7 +3284,9 @@ class CarPlayHostActivity : ComponentActivity() {
             append(getString(R.string.preview_identity)).append(normalizedManufacturer()).append(" / ")
                 .append(normalizedModel()).append('\n')
             append(getString(R.string.preview_oem_label)).append(oemLabel.ifBlank { getString(R.string.preview_empty) }).append('\n')
-            append(getString(R.string.preview_frame_rate)).append(fps).append(" fps\n")
+            append(getString(R.string.preview_frame_rate))
+                .append(if (wirelessEnabled) wirelessFps else wiredFps)
+                .append(" fps (USB ").append(wiredFps).append(" / Wi-Fi ").append(wirelessFps).append(")\n")
             append(getString(R.string.preview_detected_maximum))
                 .append(maximumDetectedWidthPixels).append(" x ")
                 .append(maximumDetectedHeightPixels).append(" px\n")
@@ -3329,9 +3358,20 @@ class CarPlayHostActivity : ComponentActivity() {
             "Decoder capability query failed error=${error.javaClass.simpleName}")
     }
 
-    private fun createAirPlayConfig(size: DisplaySize): AirPlayConfig {
-        // The home settings page can change the name while this host stays alive.
-        if (!menuOpen) oemLabel = AirPlayPersistence.loadOemLabel(this)
+    private fun createAirPlayConfig(size: DisplaySize): AirPlayConfig =
+        createAirPlayConfig(size, if (wirelessEnabled) CarPlayTransport.WIRELESS else CarPlayTransport.WIRED)
+
+    private fun createAirPlayConfig(size: DisplaySize, transport: CarPlayTransport): AirPlayConfig {
+        // The home settings page can change display/FPS settings while this host stays alive.
+        if (!menuOpen) {
+            oemLabel = AirPlayPersistence.loadOemLabel(this)
+            wiredFps = AirPlayPersistence.loadWiredFps(this)
+            wirelessFps = AirPlayPersistence.loadWirelessFps(this)
+        }
+        val selectedFps = when (transport) {
+            CarPlayTransport.WIRELESS -> wirelessFps
+            CarPlayTransport.WIRED -> wiredFps
+        }
         val safeWidth = (size.width / 2 * 2).coerceAtLeast(2)
         val safeHeight = (size.height / 2 * 2).coerceAtLeast(2)
         val alignedSize = DisplaySize(safeWidth, safeHeight)
@@ -3342,7 +3382,7 @@ class CarPlayHostActivity : ComponentActivity() {
             heightPixels = alignedSize.height,
             widthPhysicalMm = physical.widthMm,
             heightPhysicalMm = physical.heightMm,
-            fps = fps,
+            fps = selectedFps,
             // Tell CarPlay to use its native knob/focus model on Android TV and other non-touch
             // hosts. Touch-capable head units remain touchscreen-primary.
             primaryInputDevice = if (knobPrimary) 3 else 1,
@@ -3472,13 +3512,17 @@ class CarPlayHostActivity : ComponentActivity() {
         if (SplitScreenSettings.enabled(this) && !inSplitScreen) {
             appendLog("Split screen expected from status bar=$statusBar navigation bar=$navigationBar divider=$divider px")
         }
-        val requestSummary = "Display request selected=${CarPlayUiScale.label(requestedPercent)} percent=$requestedPercent " +
-            "surface=${size.width}x${size.height} resolution=${requestedResolutionPercent}% " +
+        val transportLabel = if (transport == CarPlayTransport.WIRELESS) "wireless" else "wired"
+        val declaredMaxFps = AirPlayDisplaySettings.sanitizeFps(declared.fps)
+        val requestSummary = "Display request transport=$transportLabel selected=${CarPlayUiScale.label(requestedPercent)} " +
+            "percent=$requestedPercent surface=${size.width}x${size.height} resolution=${requestedResolutionPercent}% " +
             "base=${requestedResolutionDisplay.widthPixels}x${requestedResolutionDisplay.heightPixels} " +
-            "candidate=${candidate.widthPixels}x${candidate.heightPixels} fps=$fps " +
+            "candidate=${candidate.widthPixels}x${candidate.heightPixels} " +
+            "savedUsbFps=$wiredFps savedWifiFps=$wirelessFps selectedFps=$selectedFps maxFPS=$declaredMaxFps " +
             "codec=${if (hevcEnabled) "HEVC" else "H.264"} softwareHevc=$hevcSoftwareDecoderEnabled"
-        val effectiveSummary = "Display effective percent=$uiScalePercent resolution=${displayScalePercent}% " +
-            "canvas=${display.widthPixels}x${display.heightPixels} decision=${support.reason} " +
+        val effectiveSummary = "Display effective transport=$transportLabel percent=$uiScalePercent resolution=${displayScalePercent}% " +
+            "canvas=${display.widthPixels}x${display.heightPixels} maxFPS=$declaredMaxFps " +
+            "codec=${if (hevcEnabled) "HEVC" else "H.264"} decision=${support.reason} " +
             "physical=${physical.widthMm}x${physical.heightMm}mm safeArea=${display.safeArea} " +
             "drawOutside=${display.safeAreaDrawOutside}"
         displayDiagnosticAttempt = DisplayDiagnosticSnapshot.begin(this, requestSummary, support.details, effectiveSummary)
@@ -3694,6 +3738,7 @@ class CarPlayHostActivity : ComponentActivity() {
         videoWidth: Int,
         videoHeight: Int,
         controllerGeneration: Int,
+        videoFrameRate: Int = activeTransportFps(),
     ): AndroidMediaSink {
         // Capture this session's log: late decoder shutdown must not write into a new session.
         val diagnosticLog = sessionLog
@@ -3724,8 +3769,8 @@ class CarPlayHostActivity : ComponentActivity() {
             callEchoCancellation = AirPlayPersistence.loadCallEchoCancellation(this),
             callVoiceFilter = AirPlayPersistence.loadCallVoiceFilter(this),
             // Only a SurfaceView honours release timestamps; smooth video always selects one.
-            videoPacingDelayMillis = if (smoothVideo) smoothVideoDelayMillis(fps) else 0,
-            mainVideoFrameRate = fps,
+            videoPacingDelayMillis = if (smoothVideo) smoothVideoDelayMillis(videoFrameRate) else 0,
+            mainVideoFrameRate = videoFrameRate,
         )
     }
 
@@ -3961,13 +4006,16 @@ class CarPlayHostActivity : ComponentActivity() {
         } else {
             size
         }
-        val airPlayConfig = createAirPlayConfig(effectiveSize)
+        val airPlayConfig = createAirPlayConfig(effectiveSize, config.transport)
+        val declaredMaxFps = AirPlayDisplaySettings.sanitizeFps(airPlayConfig.main.fps)
+        val transportLabel = if (config.transport == CarPlayTransport.WIRELESS) "wireless" else "wired"
         val locationProvider: Iap2LocationProvider? =
             if (config.locationReportingEnabled) AndroidCarPlayLocationProvider(this) else null
         appendLog(
-            "Starting CarPlay controller at ${size.width}x${size.height} -> " +
+            "Starting CarPlay controller transport=$transportLabel at ${size.width}x${size.height} -> " +
                 "${airPlayConfig.main.widthPixels}x${airPlayConfig.main.heightPixels} " +
                 "(${displayScalePercent}%) " +
+                "fps=$declaredMaxFps (usb=$wiredFps wifi=$wirelessFps maxFPS=$declaredMaxFps) " +
                 "physical=${airPlayConfig.main.widthPhysicalMm}x" +
                 "${airPlayConfig.main.heightPhysicalMm}mm " +
                 "video=${if (airPlayConfig.hevc) "HEVC" else "H.264"} " +
@@ -3978,9 +4026,10 @@ class CarPlayHostActivity : ComponentActivity() {
         )
         Log.i(
             TAG,
-            "starting controller display=${size.width}x${size.height} " +
+            "starting controller transport=$transportLabel display=${size.width}x${size.height} " +
                 "negotiated=${airPlayConfig.main.widthPixels}x${airPlayConfig.main.heightPixels} " +
                 "scale=${displayScalePercent}% " +
+                "savedUsbFps=$wiredFps savedWifiFps=$wirelessFps selectedFps=${airPlayConfig.main.fps} maxFPS=$declaredMaxFps " +
                 "hevc=${airPlayConfig.hevc} " +
                 "softwareHevc=${airPlayConfig.hevc && hevcSoftwareDecoderEnabled} " +
                 "microphone=${airPlayConfig.microphone} " +
@@ -3991,6 +4040,7 @@ class CarPlayHostActivity : ComponentActivity() {
             videoWidth = airPlayConfig.main.widthPixels,
             videoHeight = airPlayConfig.main.heightPixels,
             controllerGeneration = controllerGeneration,
+            videoFrameRate = declaredMaxFps,
         )
         sink = renderer
         currentSurface?.let(::attachSurface)
@@ -4630,7 +4680,7 @@ class CarPlayHostActivity : ComponentActivity() {
     private fun applyIphoneWaitAction(action: IphoneWaitPolicy.Action, why: String) {
         if (action != IphoneWaitPolicy.Action.RETRY_NOW && action != IphoneWaitPolicy.Action.FULL_RETRY_FALLBACK) return
         removeIphoneWaitHooks()
-        if (shuttingDown.get() || !CarPlayBackgroundSession.isOwner(this)) return
+        if (shuttingDown.get() || !CarPlayBackgroundSession.canControl(this)) return
         appendLog("iPhone wait over ($action): $why")
         // The link event is proof enough; the profile flag may lag it. A timer fallback must probe again.
         wirelessLinkConfirmedByEvent = action == IphoneWaitPolicy.Action.RETRY_NOW
@@ -4641,7 +4691,14 @@ class CarPlayHostActivity : ComponentActivity() {
             recoveryPendingAfterMenu = true
             return
         }
-        restartCarPlay(getString(R.string.connecting_to_your_iphone))
+        val stage = getString(R.string.connecting_to_your_iphone)
+        if (controller != null) {
+            restartCarPlay(stage)
+        } else {
+            startupRetryButton?.visibility = View.GONE
+            setConnectionStage(stage)
+            maybeStartCarPlay()
+        }
     }
 
     private fun removeIphoneWaitHooks() {
@@ -4928,7 +4985,7 @@ class CarPlayHostActivity : ComponentActivity() {
         root.addView(viewport, index, texture.layoutParams)
         appendLog(if (smoothVideo) {
             "Using SurfaceView video output: smooth video, frames shown at the iPhone's frame time + a delay " +
-                "starting at ${smoothVideoDelayMillis(fps)} ms; picture adjustments unavailable"
+                "starting at ${smoothVideoDelayMillis(activeTransportFps())} ms; picture adjustments unavailable"
         } else {
             "Using SurfaceView video output: window has no hardware acceleration; picture adjustments unavailable"
         })
@@ -5244,6 +5301,8 @@ internal object CarPlayBackgroundSession {
     private var stopping = false
     private var owner: Any? = null
     @Synchronized fun isOwner(candidate: Any): Boolean = owner === candidate
+    /** True when [candidate] owns the active session or no session exists yet (initial start). */
+    @Synchronized fun canControl(candidate: Any): Boolean = owner === candidate || (owner == null && !hasSession())
     @Synchronized fun hasSession(): Boolean = stopAction != null || stopping
     private val stopWaiters = mutableListOf<() -> Unit>()
 

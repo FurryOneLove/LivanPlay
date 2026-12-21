@@ -181,6 +181,10 @@
     <string name="exit_application">EXIT APPLICATION</string>
     <string name="finish_setup_save_your_hotspot_details_to_use_this_mode">Finish setup · Save your hotspot details to use this mode.</string>
     <string name="frame_rate">Frame rate</string>
+    <string name="settings_frame_rate_usb">Frame rate over USB</string>
+    <string name="settings_frame_rate_usb_hint">Takes effect on the next connection.</string>
+    <string name="settings_frame_rate_wifi">Frame rate over Wi-Fi</string>
+    <string name="settings_frame_rate_wifi_hint">30 fps may reduce iPhone heating and battery use. Takes effect on the next connection.</string>
     <string name="full_screen">Full screen</string>
     <string name="adapt_pip_resolution">Adapt multi-window resolution</string>
     <string name="adapt_pip_resolution_description">Reconnect CarPlay to adapt stream resolution to multi-window or picture-in-picture aspect ratio. Leave disabled for instant 0ms GPU scaling.</string>

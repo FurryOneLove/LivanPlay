@@ -8,6 +8,7 @@ import android.hardware.usb.UsbManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import androidx.core.content.IntentCompat
 import com.shilapi.xcertplay.connect.AutoStartGate
 import com.shilapi.xcertplay.connect.AutoStartTargets
 import com.shilapi.xcertplay.connect.BluetoothLinkProbe
@@ -40,11 +41,30 @@ internal object AutoStart {
             .also { sharedGate = it; sharedFor = app }
     }
 
+    private val lastPhoneLock = Any()
+
     private fun lastPhonePrefs(context: Context) =
         context.applicationContext.getSharedPreferences("diplay_auto_start_phone", Context.MODE_PRIVATE)
 
     /** The iPhone that last had an active CarPlay session. Survives reboots, unlike the gate state. */
-    fun lastSessionPhone(context: Context): String? = lastPhonePrefs(context).getString("address", null)
+    fun lastSessionPhone(context: Context): String? = synchronized(lastPhoneLock) {
+        lastPhonePrefs(context).getString("address", null)
+    }
+
+    /** Clears the remembered last-session phone (optionally only when it still matches [expectedAddress]). */
+    fun clearLastSessionPhone(context: Context, expectedAddress: String? = null): Boolean = synchronized(lastPhoneLock) {
+        val current = lastPhonePrefs(context).getString("address", null) ?: return false
+        if (expectedAddress != null && !current.equals(expectedAddress, ignoreCase = true)) return false
+        lastPhonePrefs(context).edit().remove("address").commit()
+        return true
+    }
+
+    /** Removes a confirmed unbonded phone from last-session memory without touching an explicit user choice. */
+    fun onDeviceUnbonded(context: Context, address: String): Boolean {
+        if (!clearLastSessionPhone(context, address)) return false
+        Log.i(TAG, "cleared unbonded last-session iPhone $address")
+        return true
+    }
 
     /** `Settings.Global.BOOT_COUNT`, or -1 when it cannot be read. */
     fun bootCount(context: Context): Int =
@@ -59,17 +79,41 @@ internal object AutoStart {
         runCatching { context.getSystemService(BluetoothManager::class.java)?.adapter }.getOrNull()
 
     /**
-     * The iPhones allowed to start CarPlay by itself: the chosen one, else the one of the last session, else
-     * any bonded wireless iPhone candidate (CarPlay iAP2 record or "iPhone" name).
+     * Reads bonded devices safely. [authoritative] is true when the list can reliably prove a device
+     * was unbonded (adapter enabled, or a non-empty list was returned); an empty list while Bluetooth
+     * is off or an adapter/security failure is never treated as unbonding.
+     */
+    private fun readBondedDevices(context: Context): Pair<Set<android.bluetooth.BluetoothDevice>?, Boolean> {
+        val bt = adapter(context) ?: return null to false
+        val enabled = runCatching { bt.isEnabled }.getOrDefault(false)
+        val bonded = runCatching { bt.bondedDevices }.getOrNull() ?: return null to false
+        return bonded to (enabled || bonded.isNotEmpty())
+    }
+
+    /**
+     * The iPhones allowed to start CarPlay by itself: the chosen one, else the one of the last session (while
+     * still bonded), else any bonded wireless iPhone candidate (CarPlay iAP2 record or "iPhone" name).
      */
     fun bluetoothTargets(context: Context): Set<String> {
         val chosen = DiPlayPreferences.phoneAddress(context)
+        if (!chosen.isNullOrBlank()) return AutoStartTargets.select(chosen, null)
         val last = lastSessionPhone(context)
-        // Only look at the bonded list when it can matter.
-        val candidates = if (chosen.isNullOrBlank() && last.isNullOrBlank()) {
-            bondedIphoneCandidateAddresses(adapter(context)?.let { runCatching { it.bondedDevices }.getOrNull() }.orEmpty(), true)
-        } else emptySet()
-        return AutoStartTargets.select(chosen, last, candidates)
+        val (bonded, authoritative) = readBondedDevices(context)
+        val bondedAddresses = if (authoritative && bonded != null) {
+            runCatching { bonded.mapNotNull { it.address?.uppercase() }.toHashSet() }.getOrNull()
+        } else {
+            null
+        }
+        if (!last.isNullOrBlank() && bondedAddresses != null && last.uppercase() !in bondedAddresses) {
+            Log.i(TAG, "last session iPhone $last is no longer bonded; falling back to bonded candidates")
+            if (bondedAddresses.isNotEmpty()) clearLastSessionPhone(context, last)
+        }
+        val candidates = if (bonded != null) {
+            bondedIphoneCandidateAddresses(bonded, true)
+        } else {
+            emptySet()
+        }
+        return AutoStartTargets.select(chosen, last, candidates, bondedAddresses)
     }
 
     /**
@@ -80,7 +124,9 @@ internal object AutoStart {
     fun adoptNewlyBonded(context: Context, address: String): Boolean {
         val chosen = DiPlayPreferences.phoneAddress(context)
         if (!chosen.isNullOrBlank()) return chosen.equals(address, ignoreCase = true)
-        lastPhonePrefs(context).edit().putString("address", address.uppercase()).commit()
+        synchronized(lastPhoneLock) {
+            lastPhonePrefs(context).edit().putString("address", address.uppercase()).commit()
+        }
         return true
     }
 
@@ -134,18 +180,29 @@ internal object AutoStart {
                     BluetoothLinkProbe.poll(adapter, setOf(it)) == IphoneWaitPolicy.Poll.CONNECTED
                 }
                 AutoStartTargets.sessionPhone(chosen, connected)?.let {
-                    lastPhonePrefs(app).edit().putString("address", it).commit()
+                    synchronized(lastPhoneLock) {
+                        lastPhonePrefs(app).edit().putString("address", it).commit()
+                    }
                 }
             }
         }, "LivanPlay-AutoPhone").start()
     }
 
-    /** A launch that waited behind the factory camera: false when it was automatic and is no longer allowed. */
-    fun deferredLaunchAllowed(context: Context, intent: android.content.Intent): Boolean {
+    /** Recheck a camera-delayed launch without charging a second attempt to the gate. */
+    fun deferredLaunchAllowed(context: Context, intent: android.content.Intent, originalTargets: Set<String>): Boolean {
         if (!AutoConnectSettings.supported || !intent.getBooleanExtra(EXTRA_AUTO_START, false)) return true
-        val mode = if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) AutoStartGate.Mode.WIRED
-        else AutoStartGate.Mode.WIRELESS
-        return gate(context).stillAllowed(AutoConnectSettings.enabled(context), mode)
+        val wired = intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED
+        val mode = if (wired) AutoStartGate.Mode.WIRED else AutoStartGate.Mode.WIRELESS
+        if (!gate(context).stillAllowed(AutoConnectSettings.enabled(context), mode)) return false
+        if (CarPlayHostPresence.busy()) return false
+        val usb = usbIphone(context)
+        if (wired) {
+            val original = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+            return original != null && usb != null && original.deviceName == usb.deviceName
+        }
+        if (usb != null || !wirelessPossible(context)) return false
+        val eligible = originalTargets.intersect(bluetoothTargets(context))
+        return eligible.isNotEmpty() && BluetoothLinkProbe.poll(adapter(context), eligible) == IphoneWaitPolicy.Poll.CONNECTED
     }
 
     fun userStarted(context: Context) {

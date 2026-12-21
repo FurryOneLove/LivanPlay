@@ -67,6 +67,9 @@ object AirPlayPersistence {
     private const val KEY_CARPLAY_NIGHT_END = "carplay_night_end_minute"
     private const val KEY_AMBIENT_LUX_THRESHOLD = "ambient_lux_threshold"
     private const val KEY_FPS = "display_fps"
+    private const val KEY_FPS_WIRED = "display_fps_wired"
+    private const val KEY_FPS_WIRELESS = "display_fps_wireless"
+    private const val KEY_FPS_MIGRATED = "display_fps_split_migrated"
     private const val KEY_MEDIA_BUFFER_MS = "media_buffer_ms"
     private const val KEY_MAIN_BUFFERED_AUDIO = "main_buffered_audio"
     private const val KEY_CAR_BLUETOOTH_AUDIO = "car_bluetooth_audio"
@@ -519,13 +522,88 @@ object AirPlayPersistence {
     }
 
     /**
-     * 30 fps upstream. ECARX head units default to 60: the setting screen and the host activity both
-     * write back whatever this returns, so an unset value has to resolve to 60 here or the 60 held by
-     * the activity is overwritten by the stored default. A choice the user saved is kept as is.
+     * Platform defaults for frame rate: ECARX head units default to 60 fps over USB and 30 fps over
+     * Wi-Fi (to reduce wireless iPhone load); other platforms keep the upstream 30 fps default.
      */
-    fun loadFps(context: Context): Int = AirPlayDisplaySettings.sanitizeFps(
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getInt(KEY_FPS, if (com.shilapi.xcertplay.platform.VehiclePlatform.isEcarxIhu) AirPlayDisplaySettings.DEFAULT_FPS else 30),
+    internal fun defaultFps(
+        transport: com.shilapi.xcertplay.orchestration.CarPlayTransport,
+        isEcarxIhu: Boolean = VehiclePlatform.isEcarxIhu,
+    ): Int = when {
+        !isEcarxIhu -> AirPlayDisplaySettings.MIN_FPS
+        transport == com.shilapi.xcertplay.orchestration.CarPlayTransport.WIRELESS -> AirPlayDisplaySettings.MIN_FPS
+        else -> AirPlayDisplaySettings.DEFAULT_FPS
+    }
+
+    /**
+     * One-time, idempotent migration from the legacy shared [KEY_FPS] (`display_fps`) key to the split
+     * USB/Wi-Fi keys. If the user explicitly saved a value in an older version, preserve it for both
+     * transports; fresh installs and upgrades with no saved key use the split platform defaults.
+     */
+    @Synchronized
+    private fun migrateFpsIfNeeded(
+        prefs: android.content.SharedPreferences,
+        isEcarxIhu: Boolean = VehiclePlatform.isEcarxIhu,
+    ) {
+        if (prefs.getBoolean(KEY_FPS_MIGRATED, false)) return
+        val editor = prefs.edit().putBoolean(KEY_FPS_MIGRATED, true)
+        if (!prefs.contains(KEY_FPS_WIRED) && !prefs.contains(KEY_FPS_WIRELESS) && prefs.contains(KEY_FPS)) {
+            val fallback = defaultFps(com.shilapi.xcertplay.orchestration.CarPlayTransport.WIRED, isEcarxIhu)
+            val legacy = AirPlayDisplaySettings.sanitizeFps(prefs.getInt(KEY_FPS, fallback))
+            editor.putInt(KEY_FPS_WIRED, legacy)
+            editor.putInt(KEY_FPS_WIRELESS, legacy)
+        }
+        editor.apply()
+    }
+
+    fun loadWiredFps(context: Context): Int =
+        loadFpsForTransport(context, com.shilapi.xcertplay.orchestration.CarPlayTransport.WIRED)
+
+    @Synchronized
+    fun saveWiredFps(context: Context, fps: Int) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        migrateFpsIfNeeded(prefs)
+        prefs.edit()
+            .putInt(KEY_FPS_WIRED, AirPlayDisplaySettings.sanitizeFps(fps))
+            .putBoolean(KEY_FPS_MIGRATED, true)
+            .apply()
+    }
+
+    fun loadWirelessFps(context: Context): Int =
+        loadFpsForTransport(context, com.shilapi.xcertplay.orchestration.CarPlayTransport.WIRELESS)
+
+    @Synchronized
+    fun saveWirelessFps(context: Context, fps: Int) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        migrateFpsIfNeeded(prefs)
+        prefs.edit()
+            .putInt(KEY_FPS_WIRELESS, AirPlayDisplaySettings.sanitizeFps(fps))
+            .putBoolean(KEY_FPS_MIGRATED, true)
+            .apply()
+    }
+
+    @Synchronized
+    fun loadFpsForTransport(
+        context: Context,
+        transport: com.shilapi.xcertplay.orchestration.CarPlayTransport,
+        isEcarxIhu: Boolean = VehiclePlatform.isEcarxIhu,
+    ): Int {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        migrateFpsIfNeeded(prefs, isEcarxIhu)
+        val key = when (transport) {
+            com.shilapi.xcertplay.orchestration.CarPlayTransport.WIRELESS -> KEY_FPS_WIRELESS
+            com.shilapi.xcertplay.orchestration.CarPlayTransport.WIRED -> KEY_FPS_WIRED
+        }
+        return AirPlayDisplaySettings.sanitizeFps(prefs.getInt(key, defaultFps(transport, isEcarxIhu)))
+    }
+
+    /** Backwards-compatible accessor: returns the FPS for the currently saved transport. */
+    fun loadFps(context: Context): Int = loadFpsForTransport(
+        context,
+        if (loadWirelessEnabled(context)) {
+            com.shilapi.xcertplay.orchestration.CarPlayTransport.WIRELESS
+        } else {
+            com.shilapi.xcertplay.orchestration.CarPlayTransport.WIRED
+        },
     )
 
     fun loadMediaBufferMillis(context: Context): Int = com.shilapi.xcertplay.media.MediaAudioBuffer.sanitize(
@@ -577,9 +655,14 @@ object AirPlayPersistence {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_CALL_VOICE_FILTER, enabled).apply()
     }
 
+    /** Backwards-compatible writer: updates both USB and Wi-Fi FPS. */
+    @Synchronized
     fun saveFps(context: Context, fps: Int) {
+        val sanitized = AirPlayDisplaySettings.sanitizeFps(fps)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putInt(KEY_FPS, AirPlayDisplaySettings.sanitizeFps(fps))
+            .putInt(KEY_FPS_WIRED, sanitized)
+            .putInt(KEY_FPS_WIRELESS, sanitized)
+            .putBoolean(KEY_FPS_MIGRATED, true)
             .apply()
     }
 
