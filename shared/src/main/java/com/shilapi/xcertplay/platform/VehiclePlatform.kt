@@ -4,8 +4,6 @@ import android.os.Build
 
 /** What differs on the ECARX IHU601/IHU602 head units (Livan, Android 9) this app targets. */
 object VehiclePlatform {
-    /** The in-app updater downloads upstream DiPlay releases, which cannot update this package. */
-    const val UPSTREAM_UPDATES = false
 
     private val ECARX_IHU = Regex("""IHU60[12]""", RegexOption.IGNORE_CASE)
 

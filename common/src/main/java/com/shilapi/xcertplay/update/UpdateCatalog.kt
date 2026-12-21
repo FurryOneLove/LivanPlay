@@ -13,29 +13,33 @@ internal data class UpdateRelease(
 internal object UpdateCatalog {
     internal const val CHECKSUMS_FILE = "SHA256SUMS.txt"
 
-    /** Returns the first published release that carries an APK and its checksums, or null. */
-    internal fun parse(json: String): UpdateRelease? {
+    private val stableTag = Regex("v[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}")
+
+    // Reconstruct URLs from a validated tag, including when restoring a cached offer offline.
+    fun release(tag: String): UpdateRelease? {
+        if (!stableTag.matches(tag)) return null
+        val base = "https://github.com/FurryOneLove/LivanPlay/releases/download/$tag"
+        val apk = "LivanPlay-${tag.drop(1)}.apk"
+        return UpdateRelease(tag, apk, "$base/$apk", "$base/$CHECKSUMS_FILE")
+    }
+
+    /** Ignore drafts, previews and incomplete releases, regardless of GitHub publication order. */
+    fun parse(json: String): UpdateRelease? {
         val releases = JSONArray(json)
+        var newest: UpdateRelease? = null
         for (index in 0 until releases.length()) {
-            val release = releases.optJSONObject(index) ?: continue
-            if (release.optBoolean("draft")) continue
-            val assets = release.optJSONArray("assets") ?: return null
-            var apkName = ""
-            var apkUrl = ""
-            var checksumsUrl = ""
-            for (assetIndex in 0 until assets.length()) {
-                val asset = assets.optJSONObject(assetIndex) ?: continue
-                val name = asset.optString("name")
-                val url = asset.optString("browser_download_url")
-                if (name.endsWith(".apk")) {
-                    apkName = name
-                    apkUrl = url
-                }
-                if (name.equals(CHECKSUMS_FILE, ignoreCase = true)) checksumsUrl = url
+            val item = releases.optJSONObject(index) ?: continue
+            if (item.optBoolean("draft") || item.optBoolean("prerelease")) continue
+            val candidate = release(item.optString("tag_name")) ?: continue
+            val assets = item.optJSONArray("assets") ?: continue
+            fun hasAsset(name: String, url: String) = (0 until assets.length()).any { i ->
+                val asset = assets.optJSONObject(i)
+                asset?.optString("name") == name && asset.optString("browser_download_url") == url
             }
-            if (apkUrl.isEmpty() || checksumsUrl.isEmpty()) return null
-            return UpdateRelease(release.optString("tag_name"), apkName, apkUrl, checksumsUrl)
+            if (!hasAsset(candidate.apkName, candidate.apkUrl) ||
+                !hasAsset(CHECKSUMS_FILE, candidate.checksumsUrl)) continue
+            if (newest == null || UpdateVersion.isNewer(candidate.tagName, newest.tagName)) newest = candidate
         }
-        return null
+        return newest
     }
 }
