@@ -79,3 +79,76 @@ class EcarxCameraPolicy {
         fun shouldDeferLaunch(cameraActive: Boolean): Boolean = cameraActive
     }
 }
+
+/**
+ * Pure state machine for a single launch deferred behind an open factory camera.
+ *
+ * Eliminates the race between checking `isActive()` on a caller thread and registering the camera-closed
+ * observer on the main thread: [defer] re-checks [isCameraActive] after subscribing, schedules the
+ * return delay immediately if the camera already closed, cancels stale timers when the camera toggles
+ * rapidly or a newer launch replaces the pending one, and consumes the request atomically before firing
+ * so a single launch can never execute twice.
+ */
+class DeferredCameraLaunch<T>(
+    private val isCameraActive: () -> Boolean,
+    private val refreshCamera: () -> Unit = {},
+    private val scheduleTimer: (delayMillis: Long, action: () -> Unit) -> Unit,
+    private val cancelTimer: () -> Unit,
+    private val onSubscribe: () -> Unit,
+    private val onUnsubscribe: () -> Unit,
+    private val isStillAllowed: (T) -> Boolean,
+    private val launch: (T) -> Unit,
+    private val onDropped: (T) -> Unit = {},
+) {
+    private var pending: T? = null
+    private var token = 0L
+
+    fun hasPending(): Boolean = pending != null
+
+    /** A new immediate launch supersedes even a timer already taken from the main queue. */
+    fun cancel() {
+        if (pending == null) return
+        ++token
+        pending = null
+        cancelTimer()
+        onUnsubscribe()
+    }
+
+    /** Registers [request] to run once the camera is closed. Replaces any earlier pending request. */
+    fun defer(request: T) {
+        cancelTimer()
+        pending = request
+        val myToken = ++token
+        onSubscribe()
+        refreshCamera()
+        if (!isCameraActive()) {
+            scheduleReturn(myToken)
+        }
+    }
+
+    /** Camera visibility changed; must be called on the same thread as [defer] and timer callbacks. */
+    fun onCameraChanged(active: Boolean) {
+        if (pending == null) return
+        cancelTimer()
+        if (!active) {
+            scheduleReturn(token)
+        }
+    }
+
+    private fun scheduleReturn(expectedToken: Long) {
+        cancelTimer()
+        scheduleTimer(EcarxCameraPolicy.RETURN_DELAY_MILLIS) {
+            if (expectedToken != token) return@scheduleTimer
+            val request = pending ?: return@scheduleTimer
+            refreshCamera()
+            if (isCameraActive()) return@scheduleTimer
+            pending = null
+            onUnsubscribe()
+            if (!isStillAllowed(request)) {
+                onDropped(request)
+                return@scheduleTimer
+            }
+            launch(request)
+        }
+    }
+}

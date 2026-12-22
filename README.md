@@ -6,6 +6,14 @@ LivanPlay is a fork of [DiPlay](https://github.com/shihabal3amri/DiPlay) 0.2.15.
 
 Install it on the **head unit**, not the iPhone. No jailbreak, dongle, Mac, account or authentication server is needed.
 
+## Install or update
+
+Download [the latest stable LivanPlay APK](https://github.com/FurryOneLove/LivanPlay/releases/latest) on the head unit. Install over the previous version to keep your settings. Versions before 0.3.0 require a manual upgrade.
+
+Starting with 0.3.0, opening the app checks GitHub for stable releases once a day while CarPlay is idle. A new version appears on the home screen. **Settings → About** also offers a manual check. Downloads and Android installation require confirmation. Leave CarPlay and connect the head unit to the internet before downloading.
+
+**Settings → Display** has separate USB and Wi-Fi frame rates (60 and 30 fps by default on ECARX). An existing saved frame rate carries over to both. Changes apply on the next connection.
+
 ## What works
 
 | Area | State on an IHU602G |

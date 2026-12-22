@@ -40,6 +40,13 @@ import com.shilapi.xcertplay.transport.IphoneUsbMatcher
  * starts (a phone already plugged in) and to end a USB manual-stop block.
  */
 class CarPlayWatchService : Service() {
+    private data class PendingWirelessLaunch(
+        val token: Long,
+        val source: String,
+        val targetAddress: String?,
+        val targetsSnapshot: Set<String>,
+    )
+
     private lateinit var thread: HandlerThread
     private lateinit var worker: Handler
     private var lastBluetooth: IphoneWaitPolicy.Poll? = null
@@ -48,6 +55,9 @@ class CarPlayWatchService : Service() {
     private var baselined = false
     private var bootChecked = false
     private val deferredSetup = DeferredSetup()
+    private var pendingLaunchToken = 0L
+    private var pendingWirelessLaunch: PendingWirelessLaunch? = null
+    private var pendingWirelessRunnable: Runnable? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -91,6 +101,7 @@ class CarPlayWatchService : Service() {
         // The Recents swipe is the driver's emergency stop: CarPlay stops and does not relaunch by itself.
         val context = applicationContext
         worker.post {
+            cancelPendingWirelessLaunch("task removed / manual stop")
             // Only a swipe that closed a CarPlay session or host is the emergency stop.
             AutoStart.manualStop(context, "watch service task removed", onlyIfActive = true)
             refreshNotification()
@@ -100,6 +111,8 @@ class CarPlayWatchService : Service() {
 
     override fun onDestroy() {
         running = false
+        pendingWirelessLaunch = null
+        pendingWirelessRunnable = null
         if (::worker.isInitialized) worker.removeCallbacksAndMessages(null)
         if (receiversRegistered) {
             receiversRegistered = false
@@ -150,54 +163,152 @@ class CarPlayWatchService : Service() {
         if (btEdge) { lastBluetooth = IphoneWaitPolicy.Poll.CONNECTED; gate.onBtState(true) }
         if (btEdge) {
             // The wake-up broadcast is the connection itself: judged by the gate like any Bluetooth edge.
-            handle(gate.onBtEdge(AutoConnectSettings.enabled(this), CarPlayHostPresence.busy(), usbPresent,
-                AutoStart.wirelessPossible(this)), "bluetooth event")
+            triggerBluetoothLaunch("bluetooth event", btEventAddress)
         } else if (trigger) {
             val enabled = AutoConnectSettings.enabled(this)
             val busy = CarPlayHostPresence.busy()
-            val decision = when {
-                usbPresent -> gate.onUsbIphone(enabled, busy)
-                poll == IphoneWaitPolicy.Poll.CONNECTED ->
-                    gate.onBtEdge(enabled, busy, usbPresent = false, wirelessPossible = AutoStart.wirelessPossible(this))
-                else -> null
+            when {
+                usbPresent -> {
+                    cancelPendingWirelessLaunch("boot start USB present")
+                    handle(gate.onUsbIphone(enabled, busy), "start")
+                }
+                poll == IphoneWaitPolicy.Poll.CONNECTED -> triggerBluetoothLaunch("start", targetAddress = null)
             }
-            decision?.let { handle(it, "start") }
         }
         refreshNotification()
     }
 
-    private fun applyBluetooth(state: IphoneWaitPolicy.Poll, source: String) {
+    private fun applyBluetooth(state: IphoneWaitPolicy.Poll, source: String, targetAddress: String? = null) {
         when (state) {
             IphoneWaitPolicy.Poll.CONNECTED -> {
                 val edge = lastBluetooth != IphoneWaitPolicy.Poll.CONNECTED
                 lastBluetooth = IphoneWaitPolicy.Poll.CONNECTED
                 gate().onBtState(true)
                 if (edge && !CarPlayHostPresence.busy()) {
-                    val usbPresent = AutoStart.usbIphone(this) != null
-                    val decision = gate().onBtEdge(
-                        AutoConnectSettings.enabled(this), false, usbPresent, AutoStart.wirelessPossible(this))
-                    handle(decision, "bluetooth $source")
+                    triggerBluetoothLaunch("bluetooth $source", targetAddress)
                 }
             }
             IphoneWaitPolicy.Poll.NOT_CONNECTED -> {
                 lastBluetooth = IphoneWaitPolicy.Poll.NOT_CONNECTED
+                cancelPendingWirelessLaunch("bluetooth disconnected ($source)")
                 gate().onBtState(false)
             }
             IphoneWaitPolicy.Poll.UNAVAILABLE -> Unit
         }
     }
 
-    private fun handle(decision: AutoStartGate.Decision, source: String) {
-        when (decision) {
-            is AutoStartGate.Decision.Ignore -> Log.i(TAG, "$source: ignored (${decision.reason})")
+    private fun cancelPendingWirelessLaunch(reason: String) {
+        val pending = pendingWirelessLaunch ?: return
+        pendingWirelessLaunch = null
+        pendingWirelessRunnable?.let(worker::removeCallbacks)
+        pendingWirelessRunnable = null
+        Log.i(TAG, "cancelled pending wireless launch (token=${pending.token}, source=${pending.source}): $reason")
+    }
+
+    private fun triggerBluetoothLaunch(source: String, targetAddress: String?) {
+        val enabled = AutoConnectSettings.enabled(this)
+        val busy = CarPlayHostPresence.busy()
+        val usbPresent = AutoStart.usbIphone(this) != null
+        val wirelessPossible = AutoStart.wirelessPossible(this)
+        if (usbPresent) {
+            cancelPendingWirelessLaunch("USB iPhone present")
+            handle(gate().onBtEdge(enabled, busy, usbPresent = true, wirelessPossible = wirelessPossible), source)
+            return
+        }
+        // Right after a bond or a fresh link the iPhone is not ready for the iAP2 RFCOMM yet: wait for the
+        // settle delay before consuming launch budget or switching the saved transport to wireless.
+        val settle = WirelessSettle.clock.remainingMillis(SystemClock.elapsedRealtime())
+        if (settle <= 0L) {
+            cancelPendingWirelessLaunch("immediate launch ($source)")
+            handle(gate().onBtEdge(enabled, busy, usbPresent = false, wirelessPossible = wirelessPossible), source, targetAddress)
+            return
+        }
+        when (val preview = gate().previewBtEdge(enabled, busy, usbPresent = false, wirelessPossible = wirelessPossible)) {
+            is AutoStartGate.Decision.Ignore -> Log.i(TAG, "$source: ignored before settle (${preview.reason})")
             is AutoStartGate.Decision.Launch -> {
-                Log.i(TAG, "$source: launching ${decision.mode}")
-                launch(decision.mode)
+                cancelPendingWirelessLaunch("replaced by $source")
+                val pending = PendingWirelessLaunch(
+                    token = ++pendingLaunchToken,
+                    source = source,
+                    targetAddress = targetAddress?.uppercase(),
+                    targetsSnapshot = AutoStart.bluetoothTargets(this),
+                )
+                val runnable = Runnable { runPendingWirelessLaunch(pending) }
+                pendingWirelessLaunch = pending
+                pendingWirelessRunnable = runnable
+                Log.i(TAG, "wireless settle: scheduling launch in ${settle}ms after ${WirelessSettle.clock.cause()?.label} (token=${pending.token})")
+                worker.postDelayed(runnable, settle)
             }
         }
     }
 
-    private fun launch(mode: AutoStartGate.Mode) {
+    private fun runPendingWirelessLaunch(pending: PendingWirelessLaunch) {
+        if (!running || pendingWirelessLaunch?.token != pending.token) return
+        pendingWirelessLaunch = null
+        pendingWirelessRunnable = null
+        if (!AutoConnectSettings.enabled(this)) {
+            Log.i(TAG, "pending wireless launch dropped (token=${pending.token}): auto-connect disabled")
+            return
+        }
+        if (CarPlayHostPresence.busy()) {
+            Log.i(TAG, "pending wireless launch dropped (token=${pending.token}): host already busy")
+            return
+        }
+        if (AutoStart.usbIphone(this) != null) {
+            Log.i(TAG, "pending wireless launch superseded by USB (token=${pending.token})")
+            handle(gate().onUsbIphone(true, false), "usb priority after wireless settle")
+            refreshNotification()
+            return
+        }
+        val currentTargets = AutoStart.bluetoothTargets(this)
+        val targetValid = if (pending.targetAddress != null) {
+            AutoStartTargets.isTargetEvent(pending.targetAddress, currentTargets)
+        } else {
+            currentTargets.isNotEmpty() && currentTargets == pending.targetsSnapshot
+        }
+        if (!targetValid) {
+            Log.i(TAG, "pending wireless launch dropped (token=${pending.token}): target iPhone changed")
+            return
+        }
+        val btNow = AutoStart.bluetoothState(this)
+        if (lastBluetooth == IphoneWaitPolicy.Poll.NOT_CONNECTED || btNow == IphoneWaitPolicy.Poll.NOT_CONNECTED) {
+            Log.i(TAG, "pending wireless launch dropped (token=${pending.token}): Bluetooth disconnected")
+            if (btNow == IphoneWaitPolicy.Poll.NOT_CONNECTED) {
+                lastBluetooth = IphoneWaitPolicy.Poll.NOT_CONNECTED
+                gate().onBtState(false)
+            }
+            return
+        }
+        val remaining = WirelessSettle.clock.remainingMillis(SystemClock.elapsedRealtime())
+        if (remaining > 0L) {
+            val runnable = Runnable { runPendingWirelessLaunch(pending) }
+            pendingWirelessLaunch = pending
+            pendingWirelessRunnable = runnable
+            Log.i(TAG, "wireless settle extended: rescheduling in ${remaining}ms after ${WirelessSettle.clock.cause()?.label} (token=${pending.token})")
+            worker.postDelayed(runnable, remaining)
+            return
+        }
+        val decision = gate().onBtEdge(
+            enabled = true,
+            hostAlive = false,
+            usbPresent = false,
+            wirelessPossible = AutoStart.wirelessPossible(this),
+        )
+        handle(decision, "${pending.source} (settled)", pending.targetAddress)
+        refreshNotification()
+    }
+
+    private fun handle(decision: AutoStartGate.Decision, source: String, targetAddress: String? = null) {
+        when (decision) {
+            is AutoStartGate.Decision.Ignore -> Log.i(TAG, "$source: ignored (${decision.reason})")
+            is AutoStartGate.Decision.Launch -> {
+                Log.i(TAG, "$source: launching ${decision.mode}")
+                launch(decision.mode, targetAddress)
+            }
+        }
+    }
+
+    private fun launch(mode: AutoStartGate.Mode, targetAddress: String?) {
         val intent = Intent(this, CarPlayHostActivity::class.java)
             .putExtra(AutoStart.EXTRA_AUTO_START, true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
@@ -208,20 +319,12 @@ class CarPlayWatchService : Service() {
             }
             AutoStartGate.Mode.WIRELESS -> AirPlayPersistence.saveWirelessEnabled(this, true)
         }
-        // Right after a bond or a fresh link the iPhone is not ready for the iAP2 RFCOMM yet: open the host
-        // when the settle delay ends (the host waits for the same clock before its first RFCOMM).
-        val settle = if (mode == AutoStartGate.Mode.WIRELESS) {
-            WirelessSettle.clock.remainingMillis(SystemClock.elapsedRealtime())
-        } else 0L
-        if (settle > 0) {
-            Log.i(TAG, "wireless settle: launching in ${settle}ms after ${WirelessSettle.clock.cause()?.label}")
-            worker.postDelayed({ launchNow(intent) }, settle)
-        } else launchNow(intent)
+        launchNow(intent, targetAddress)
     }
 
-    private fun launchNow(intent: Intent) {
+    private fun launchNow(intent: Intent, targetAddress: String?) {
         // Never in front of the factory reversing camera: it waits until the camera closes.
-        runCatching { EcarxCameraState.launchOrDefer(this, intent) }
+        runCatching { EcarxCameraState.launchOrDefer(this, intent, targetAddress) }
             .onFailure { Log.w(TAG, "auto-start launch failed: $it") }
     }
 
@@ -248,15 +351,38 @@ class CarPlayWatchService : Service() {
      */
     private val bondReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1) != BluetoothDevice.BOND_BONDED) return
+            val bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1)
             val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
             val address = runCatching { device?.address }.getOrNull()?.uppercase() ?: return
-            if (bondedIphoneCandidateAddresses(listOf(device!!), true).isEmpty()) return
-            if (!AutoStart.adoptNewlyBonded(context, address)) return
-            WirelessSettle.clock.noteBond(SystemClock.elapsedRealtime())
-            Log.i(TAG, "bond: iPhone candidate $address bonded, settling before the first RFCOMM")
-            applyBluetooth(IphoneWaitPolicy.Poll.CONNECTED, "bond")
-            refreshNotification()
+            when (bondState) {
+                BluetoothDevice.BOND_BONDED -> {
+                    if (bondedIphoneCandidateAddresses(listOf(device!!), true).isEmpty()) return
+                    if (!AutoStart.adoptNewlyBonded(context, address)) return
+                    WirelessSettle.clock.noteBond(SystemClock.elapsedRealtime())
+                    Log.i(TAG, "bond: iPhone candidate $address bonded, settling before the first RFCOMM")
+                    applyBluetooth(IphoneWaitPolicy.Poll.CONNECTED, "bond", address)
+                    refreshNotification()
+                }
+                BluetoothDevice.BOND_NONE -> {
+                    val pending = pendingWirelessLaunch
+                    if (pending != null && (
+                        pending.targetAddress?.equals(address, ignoreCase = true) == true ||
+                        (pending.targetAddress == null && address in pending.targetsSnapshot)
+                    )) {
+                        cancelPendingWirelessLaunch("target iPhone $address unbonded")
+                    }
+                    val cleared = AutoStart.onDeviceUnbonded(context, address)
+                    val remainingTargets = AutoStart.bluetoothTargets(context)
+                    if (remainingTargets.isEmpty()) {
+                        cancelPendingWirelessLaunch("no bonded iPhone targets remain")
+                        lastBluetooth = IphoneWaitPolicy.Poll.NOT_CONNECTED
+                        gate().onBtState(false)
+                    } else if (cleared) {
+                        applyBluetooth(AutoStart.bluetoothState(context), "unbond")
+                    }
+                    refreshNotification()
+                }
+            }
         }
     }
 
@@ -264,19 +390,30 @@ class CarPlayWatchService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
             val address = runCatching { device?.address }.getOrNull()?.uppercase() ?: return
-            if (address !in AutoStart.bluetoothTargets(context)) return
+            val targets = AutoStart.bluetoothTargets(context)
+            if (address !in targets) return
             if (intent.action == BluetoothDevice.ACTION_ACL_CONNECTED ||
                 (intent.action != BluetoothDevice.ACTION_ACL_DISCONNECTED &&
                     intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1) == BluetoothProfile.STATE_CONNECTED)) {
                 WirelessSettle.clock.noteLinkEdge(SystemClock.elapsedRealtime())
             }
             when (intent.action) {
-                BluetoothDevice.ACTION_ACL_CONNECTED -> applyBluetooth(IphoneWaitPolicy.Poll.CONNECTED, "acl")
-                BluetoothDevice.ACTION_ACL_DISCONNECTED -> applyBluetooth(IphoneWaitPolicy.Poll.NOT_CONNECTED, "acl")
+                BluetoothDevice.ACTION_ACL_CONNECTED -> applyBluetooth(IphoneWaitPolicy.Poll.CONNECTED, "acl", address)
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                    if (targets.size > 1) {
+                        val pending = pendingWirelessLaunch
+                        if (pending != null && pending.targetAddress?.equals(address, ignoreCase = true) == true) {
+                            cancelPendingWirelessLaunch("pending target $address disconnected")
+                        }
+                        applyBluetooth(AutoStart.bluetoothState(context), "acl")
+                    } else {
+                        applyBluetooth(IphoneWaitPolicy.Poll.NOT_CONNECTED, "acl", address)
+                    }
+                }
                 else -> when (intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)) {
-                    BluetoothProfile.STATE_CONNECTED -> applyBluetooth(IphoneWaitPolicy.Poll.CONNECTED, "profile")
+                    BluetoothProfile.STATE_CONNECTED -> applyBluetooth(IphoneWaitPolicy.Poll.CONNECTED, "profile", address)
                     // Another profile may still hold the link: ask instead of assuming.
-                    BluetoothProfile.STATE_DISCONNECTED -> applyBluetooth(AutoStart.bluetoothState(context), "profile")
+                    BluetoothProfile.STATE_DISCONNECTED -> applyBluetooth(AutoStart.bluetoothState(context), "profile", address)
                 }
             }
             refreshNotification()
@@ -298,6 +435,7 @@ class CarPlayWatchService : Service() {
                 gate().onUsbReading(AutoStart.usbIphone(context) != null)
                 worker.postDelayed(usbRecheck, AutoStartGate.USB_ABSENT_MILLIS + 100)
             } else {
+                cancelPendingWirelessLaunch("USB iPhone attached")
                 gate().onUsbReading(true)
             }
             refreshNotification()

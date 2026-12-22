@@ -104,6 +104,12 @@ class WirelessSettleClock {
     @Synchronized
     fun cause(): Cause? = cause
 
+    @Synchronized
+    internal fun reset() {
+        readyAtMillis = 0L
+        cause = null
+    }
+
     companion object {
         const val AFTER_BOND_MILLIS = 4_000L
         const val AFTER_LINK_MILLIS = 1_500L

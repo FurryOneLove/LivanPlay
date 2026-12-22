@@ -62,10 +62,10 @@
     <string name="status_attaching_ncm">Attaching NCM/AirPlay network</string>
     <string name="status_failed">Failed: %1$s</string>
     <string name="msg_car_hotspot_off">The car hotspot “%1$s” is off. Turn it on in the car settings before connecting.</string>
-    <string name="home_public_preview">PUBLIC PREVIEW\u0020·\u0020%1$s</string>
+    <string name="home_public_preview">LivanPlay · %1$s</string>
     <string name="choose_iphone_prefix">Choose iPhone ·\u0020</string>
     <string name="audio_saved_value">Saved: %1$d</string>
-    <string name="about_public_preview_prefix">Public preview\u0020·\u0020%1$s</string>
+    <string name="about_public_preview_prefix">LivanPlay · %1$s</string>
     <string name="msg_car_hotspot_connect">LivanPlay connects through the car hotspot “%1$s”. Turn it on in the car settings, then connect.</string>
     <string name="edit_saved_hotspot_prefix">Edit saved hotspot ·\u0020</string>
     <string name="status_ready_for_prefix">Ready for\u0020</string>
@@ -181,6 +181,10 @@
     <string name="exit_application">EXIT APPLICATION</string>
     <string name="finish_setup_save_your_hotspot_details_to_use_this_mode">Finish setup · Save your hotspot details to use this mode.</string>
     <string name="frame_rate">Frame rate</string>
+    <string name="settings_frame_rate_usb">Frame rate over USB</string>
+    <string name="settings_frame_rate_usb_hint">Takes effect on the next connection.</string>
+    <string name="settings_frame_rate_wifi">Frame rate over Wi-Fi</string>
+    <string name="settings_frame_rate_wifi_hint">30 fps may reduce iPhone heating and battery use. Takes effect on the next connection.</string>
     <string name="full_screen">Full screen</string>
     <string name="adapt_pip_resolution">Adapt multi-window resolution</string>
     <string name="adapt_pip_resolution_description">Reconnect CarPlay to adapt stream resolution to multi-window or picture-in-picture aspect ratio. Leave disabled for instant 0ms GPU scaling.</string>
@@ -524,6 +528,7 @@
     <string name="settings_interface_size">Interface size</string>
     <string name="settings_interface_size_auto">Automatic</string>
     <string name="settings_interface_size_hint">Size of text and controls on LivanPlay\'s own screens. Automatic enlarges them on large screens with a low density. CarPlay is not affected.</string>
+    <string name="update_available">LivanPlay %1$s available</string>
     <string name="update_check">Check for updates</string>
     <string name="update_checking">Checking…</string>
     <string name="update_up_to_date">You\'re up to date</string>

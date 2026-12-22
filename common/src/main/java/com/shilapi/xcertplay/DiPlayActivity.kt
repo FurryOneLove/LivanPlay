@@ -62,6 +62,7 @@ import com.shilapi.xcertplay.privileged.RootAvailability
 import com.shilapi.xcertplay.privileged.RootStatus
 import com.shilapi.xcertplay.privileged.HeadUnitSetupStore
 import com.shilapi.xcertplay.setup.SetupGuide
+import com.shilapi.xcertplay.update.UpdateSchedule
 import com.shilapi.xcertplay.update.UpdateCatalog
 import com.shilapi.xcertplay.update.UpdateClient
 import com.shilapi.xcertplay.update.UpdateChecksums
@@ -171,6 +172,18 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     private var pendingRailScrollY: Int? = null
     private var pendingRailFocus = false
     private var adbStatus: TextView? = null
+    private val updatesSupported get() = packageName == "ru.who.livanplay"
+    private val updateSchedule by lazy { UpdateSchedule(applicationContext, version()) }
+    private val automaticUpdate = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed) return
+            if ((updateStage == UpdateStage.IDLE || updateStage == UpdateStage.AVAILABLE || updateStage == UpdateStage.FAILED) &&
+                updateSchedule.due(System.currentTimeMillis()) && !CarPlayHostPresence.busy()) {
+                checkForUpdates(automatic = true)
+            }
+            handler.postDelayed(this, 15 * 60_000L)
+        }
+    }
     @Volatile private var updateStage = UpdateStage.IDLE
     @Volatile private var updateGeneration = 0
     @Volatile private var updateProgress: Int? = null
@@ -405,6 +418,15 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             }
         }
         runHeadUnitSetupOnResume()
+        if (updatesSupported) {
+            if (updateStage == UpdateStage.IDLE) updateSchedule.cached()?.let {
+                updateRelease = it
+                updateStage = UpdateStage.AVAILABLE
+                if (page == "home" || page == "about") render()
+            }
+            handler.removeCallbacks(automaticUpdate)
+            handler.postDelayed(automaticUpdate, 2500L)
+        }
     }
 
     // --- Head-unit setup (installer, grants, QDLink): automatic where a shell exists, manual commands otherwise ---
@@ -505,6 +527,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         cancelKeyLearning()
         pausedForAdbSwitchChange = adbSwitchChangePending
         handler.removeCallbacks(tick)
+        handler.removeCallbacks(automaticUpdate)
         super.onPause()
     }
 
@@ -863,6 +886,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         right.addView(homeButton(getString(R.string.settings), false) { page = "settings"; render() }, matchButton(height = if (compact) 54 else 68))
         if (!compact) right.addView(label(getString(R.string.make_diplay_feel_right_for_your_car), 14, MUTED).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(24)) })
         else right.addView(space(12))
+        addUpdateNotice(right)
         right.addView(label(getString(R.string.home_public_preview, version()), 12, MUTED).apply { letterSpacing = .08f })
         if (compact && resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
             val compactRight = column().apply {
@@ -938,6 +962,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         body.addView(button(getString(R.string.settings), false) { page = "settings"; render() }
             .apply { if (compact) cornerReferenceHeight = 62 }, matchButton(height = if (compact) 54 else 68))
         body.addView(space(16))
+        addUpdateNotice(body)
         body.addView(label(getString(R.string.home_public_preview, version()), 12, MUTED).apply { letterSpacing = .08f })
         setupError?.let { body.addView(label(it, 16, WARNING).apply { setPadding(0, dp(16), 0, 0) }) }
         content.addView(body)
@@ -1677,7 +1702,36 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 { AirPlayPersistence.loadDisplayScalePercent(this) }, reconnects = true,
                 save = { AirPlayPersistence.saveDisplayScalePercent(this, it) },
             )
-            choice(card, getString(R.string.frame_rate), listOf(getString(R.string.s_30_fps_lighter_load), getString(R.string.s_60_fps_smoother_motion)), if (AirPlayPersistence.loadFps(this) == 60) 1 else 0) { AirPlayPersistence.saveFps(this, if (it == 1) 60 else 30) }
+            val fpsOptions = listOf(
+                getString(R.string.s_30_fps_lighter_load),
+                getString(R.string.s_60_fps_smoother_motion),
+            )
+            choice(
+                card,
+                getString(R.string.settings_frame_rate_usb),
+                fpsOptions,
+                if (AirPlayPersistence.loadWiredFps(this) == 60) 1 else 0,
+                reconnects = false,
+            ) {
+                AirPlayPersistence.saveWiredFps(this, if (it == 1) 60 else 30)
+                markReconnectNeeded()
+            }
+            card.addView(label(getString(R.string.settings_frame_rate_usb_hint), 14, MUTED).apply {
+                setPadding(0, 0, 0, dp(12))
+            })
+            choice(
+                card,
+                getString(R.string.settings_frame_rate_wifi),
+                fpsOptions,
+                if (AirPlayPersistence.loadWirelessFps(this) == 60) 1 else 0,
+                reconnects = false,
+            ) {
+                AirPlayPersistence.saveWirelessFps(this, if (it == 1) 60 else 30)
+                markReconnectNeeded()
+            }
+            card.addView(label(getString(R.string.settings_frame_rate_wifi_hint), 14, MUTED).apply {
+                setPadding(0, 0, 0, dp(12))
+            })
             carPlayDockControl(card)
             addSystemBarControls(
                 hideTopBar = AirPlayPersistence.loadHideTopBar(this),
@@ -1784,7 +1838,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         content.addView(label(getString(R.string.carplay_at_home_in_your_car), 20, MUTED).apply { setPadding(0, dp(8), 0, dp(24)) })
         section(content, getString(R.string.about_public_preview_prefix, version())) { card ->
             card.addView(label(getString(R.string.an_independent_carplay_receiver_for_android_head_units_wir), 17, TEXT))
-            if (VehiclePlatform.UPSTREAM_UPDATES) card.addView(updateRow())
+            if (updatesSupported) card.addView(updateRow())
         }
         section(content, getString(R.string.made_possible_by_open_source)) { card ->
             card.addView(label(getString(R.string.receiver_based_on_xcertplay_licensed_under_gpl_3_0_diplay), 16, MUTED))
@@ -1792,6 +1846,13 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     }
 
     private enum class UpdateStage { IDLE, CHECKING, AVAILABLE, DOWNLOADING, VERIFYING, READY, FAILED }
+
+    private fun addUpdateNotice(parent: LinearLayout) {
+        val release = updateRelease ?: return
+        parent.addView(button(getString(R.string.update_available, release.tagName), false) {
+            openSettingsCategory(SettingsCategory.ABOUT)
+        }, matchButton(10, 56))
+    }
 
     private fun updateRow(): View {
         val container = column().apply { setPadding(0, dp(12), 0, 0) }
@@ -1813,35 +1874,33 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         return container
     }
 
-    private fun checkForUpdates() {
+    private fun checkForUpdates(automatic: Boolean = false) {
+        updateSchedule.started(System.currentTimeMillis())
         updateStage = UpdateStage.CHECKING
         updateMessage = null
         val generation = ++updateGeneration
-        render()
+        if (!automatic || page == "about") render()
         Thread({
             val outcome = runCatching { latestRelease() }
             runOnUiThread {
-                if (generation != updateGeneration || isFinishing || isDestroyed) return@runOnUiThread
+                if (generation != updateGeneration) return@runOnUiThread
+                val old = updateRelease
                 outcome.fold(
                     { release ->
-                        if (release == null) {
-                            updateMessage = getString(R.string.update_up_to_date)
-                            updateStage = UpdateStage.IDLE
-                        } else {
-                            updateRelease = release
-                            updateStage = UpdateStage.AVAILABLE
-                        }
-                        render()
+                        updateSchedule.completed(release)
+                        updateRelease = release
+                        if (release == null) updateMessage = getString(R.string.update_up_to_date)
+                        updateStage = if (release == null) UpdateStage.IDLE else UpdateStage.AVAILABLE
                     },
                     { failure ->
-                        Log.w("DiPlay-Update", "update check failed", failure)
-                        updateMessage = failure.message ?: getString(R.string.update_failed)
-                        updateStage = UpdateStage.FAILED
-                        render()
+                        Log.w("LivanPlay-Update", "update check failed", failure)
+                        updateMessage = if (automatic) null else getString(R.string.update_failed)
+                        updateStage = if (old != null) UpdateStage.AVAILABLE else UpdateStage.FAILED
                     },
                 )
+                if (!isFinishing && !isDestroyed && (page == "about" || (page == "home" && old != updateRelease))) render()
             }
-        }, "diplay-update-check").start()
+        }, "livanplay-update-check").start()
     }
 
     private fun latestRelease(): UpdateRelease? {
@@ -1866,7 +1925,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             val directory = File(cacheDir, "update/${java.util.UUID.randomUUID()}")
             val outcome = runCatching {
                 val checksumsFile = File(directory, UpdateCatalog.CHECKSUMS_FILE)
-                UpdateClient.download(release.checksumsUrl, checksumsFile) { _, _ -> }
+                checksumsFile.writeText(UpdateClient.fetchText(release.checksumsUrl, null, userAgent()))
                 val apkFile = File(directory, release.apkName)
                 UpdateClient.download(release.apkUrl, apkFile) { written, total ->
                     val percent = total?.takeIf { it > 0 }?.let { (written * 100 / it).toInt() } ?: return@download
@@ -1882,6 +1941,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 if (!UpdateChecksums.matches(expected, release.apkName, actual)) {
                     throw IOException("Checksum mismatch for ${release.apkName}")
                 }
+                verifyUpdatePackage(apkFile, release)
                 apkFile
             }.onFailure { directory.deleteRecursively() }
             runOnUiThread {
@@ -1897,7 +1957,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                     },
                     { failure ->
                         Log.w("DiPlay-Update", "update download failed", failure)
-                        updateMessage = failure.message ?: getString(R.string.update_failed)
+                        updateMessage = getString(R.string.update_failed)
                         updateStage = UpdateStage.FAILED
                         render()
                     },
@@ -1906,7 +1966,25 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         }, "diplay-update-download").start()
     }
 
+    @Suppress("DEPRECATION")
+    private fun verifyUpdatePackage(file: File, release: UpdateRelease) {
+        val current = packageManager.getPackageInfo(packageName, android.content.pm.PackageManager.GET_SIGNATURES)
+        val apk = packageManager.getPackageArchiveInfo(file.absolutePath, android.content.pm.PackageManager.GET_SIGNATURES)
+            ?: throw IOException("Invalid APK")
+        val signers = current.signatures?.toSet().orEmpty()
+        if (apk.packageName != packageName || apk.versionCode <= current.versionCode ||
+            UpdateVersion.parse(apk.versionName.orEmpty()) != UpdateVersion.parse(release.tagName) ||
+            signers.isEmpty() || signers != apk.signatures?.toSet()) throw IOException("Incompatible APK")
+    }
+
     private fun installUpdate() {
+        runCatching { openUpdateInstaller() }.onFailure {
+            Log.w("LivanPlay-Update", "Installer unavailable", it)
+            toast(getString(R.string.update_failed))
+        }
+    }
+
+    private fun openUpdateInstaller() {
         val file = updateFile ?: return
         // Before Oreo, the installer handles the global unknown-sources setting.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
@@ -1933,7 +2011,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         }
     }
 
-    private fun userAgent() = "DiPlay/${version()}"
+    private fun userAgent() = "LivanPlay/${version()}"
 
     // An opted-in connection prepares the hotspot in the controller instead of stopping at this reminder.
     private fun carHotspotOff(): Boolean =
@@ -3329,7 +3407,12 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                     appendLine("Location reporting: ${if (AirPlayPersistence.loadLocationReportingEnabled(appContext)) "on" else "off"}")
                     appendLine("Authentication: local experimental beta identity; no remote fallback")
                     appendLine("CarPlay setup: ${if (setupError == null) "ready" else "authentication unavailable"}")
-                    appendLine("Saved video preference (may differ from active session): ${if (AirPlayPersistence.loadHevcEnabled(appContext)) "HEVC" else "H.264"}; ${AirPlayPersistence.loadFps(appContext)} fps")
+                    appendLine(
+                        "Saved video preference (may differ from active session): " +
+                            "${if (AirPlayPersistence.loadHevcEnabled(appContext)) "HEVC" else "H.264"}; " +
+                            "usb=${AirPlayPersistence.loadWiredFps(appContext)} fps; " +
+                            "wifi=${AirPlayPersistence.loadWirelessFps(appContext)} fps",
+                    )
                     appendLine("CarPlay size: ${com.shilapi.xcertplay.airplay.CarPlaySize.fromWidthMillimeters(AirPlayPersistence.loadWidthPhysicalMm(appContext)).label}")
                     appendLine("Saved resolution preference (may differ from active session): ${AirPlayPersistence.loadDisplayScalePercent(appContext)}%")
                     appendLine("Session: ${if (CarPlayBackgroundSession.active) "active" else if (CarPlayBackgroundSession.hasSession()) "connecting" else "stopped"}")

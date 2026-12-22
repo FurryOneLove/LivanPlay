@@ -262,14 +262,15 @@ class AdaptiveSettingsUiTest {
             ReflectionHelpers.ClassParameter(List::class.java, index),
             ReflectionHelpers.ClassParameter(String::class.java, "FRAME rate"))
         val frameRate = results.single {
-            ReflectionHelpers.getField<String>(it, "title") == screen.getString(R.string.frame_rate)
+            ReflectionHelpers.getField<String>(it, "title") == screen.getString(R.string.settings_frame_rate_usb)
         }
 
         ReflectionHelpers.callInstanceMethod<Unit>(screen, "openSearchResult",
             ReflectionHelpers.ClassParameter(frameRate.javaClass, frameRate))
 
         assertEquals(SettingsCategory.DISPLAY, ReflectionHelpers.getField<SettingsCategory>(screen, "settingsCategory"))
-        assertTrue(texts(screen).any { it.text.startsWith(screen.getString(R.string.frame_rate) + " · ") })
+        assertTrue(texts(screen).any { it.text.startsWith(screen.getString(R.string.settings_frame_rate_usb) + " · ") })
+        assertTrue(texts(screen).any { it.text.startsWith(screen.getString(R.string.settings_frame_rate_wifi) + " · ") })
     }
 
     @Test

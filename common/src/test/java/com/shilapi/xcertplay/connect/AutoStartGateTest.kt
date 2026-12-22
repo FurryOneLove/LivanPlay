@@ -350,4 +350,118 @@ class AutoStartGateTest {
         assertEquals(AutoStartState(), AutoStartState.decode("garbage"))
         assertEquals(AutoStartState(), AutoStartState.decode(null))
     }
+
+    // --- P2: block expiry on reconnect without an intermediate negative poll ---
+
+    @Test fun bluetoothBlockExpiresOnReconnectWithoutIntermediatePoll() {
+        val gate = gate()
+        gate.onManualStop(usbPresent = false, btConnected = true)
+        gate.onBtState(false)
+        // 121 seconds pass with no poll in between; Bluetooth reconnects directly.
+        now += AutoStartGate.BT_ABSENT_MILLIS + 1_000L
+        gate.onBtState(true)
+        assertFalse(gate.blocked().blockedBluetooth)
+        assertEquals(Decision.Launch(Mode.WIRELESS), gate.onBtEdge(true, false, false, true))
+    }
+
+    @Test fun bluetoothBlockExpiresDirectlyInOnBtEdgeAtExact120sBoundary() {
+        val gate = gate()
+        gate.onManualStop(usbPresent = false, btConnected = true)
+        gate.onBtState(false)
+        now += AutoStartGate.BT_ABSENT_MILLIS
+        assertEquals(Decision.Launch(Mode.WIRELESS), gate.onBtEdge(true, false, false, true))
+        assertFalse(gate.blocked().blockedBluetooth)
+    }
+
+    @Test fun bluetoothBlockStaysActiveAt119999msOnReconnect() {
+        val gate = gate()
+        gate.onManualStop(usbPresent = false, btConnected = true)
+        gate.onBtState(false)
+        now += AutoStartGate.BT_ABSENT_MILLIS - 1L
+        gate.onBtState(true)
+        assertTrue(gate.blocked().blockedBluetooth)
+        assertEquals(ignored(Reason.MANUAL_STOP), gate.onBtEdge(true, false, false, true))
+    }
+
+    @Test fun usbBlockExpiresOnReattachWithoutIntermediatePoll() {
+        val gate = gate()
+        gate.onManualStop(usbPresent = true, btConnected = false)
+        gate.onUsbReading(false)
+        // 11 seconds pass with no negative poll in between; USB re-attaches directly.
+        now += AutoStartGate.USB_ABSENT_MILLIS + 1_000L
+        assertEquals(Decision.Launch(Mode.WIRED), gate.onUsbIphone(true, false))
+        assertFalse(gate.blocked().blockedUsb)
+    }
+
+    @Test fun usbBlockExpiresAtExact10sBoundaryAndSurvivesProcessRestart() {
+        val gate = gate()
+        gate.onManualStop(usbPresent = true, btConnected = false)
+        gate.onUsbReading(false)
+        val reloaded = gate(InMemoryAutoStartStore(AutoStartState.decode(store.load().encode())))
+        now += AutoStartGate.USB_ABSENT_MILLIS
+        reloaded.onUsbReading(true)
+        assertFalse(reloaded.blocked().blockedUsb)
+        assertEquals(Decision.Launch(Mode.WIRED), reloaded.onUsbIphone(true, false))
+    }
+
+    @Test fun usbBlockStaysActiveAt9999msOnReattachForReenumerationProtection() {
+        val gate = gate()
+        gate.onManualStop(usbPresent = true, btConnected = false)
+        gate.onUsbReading(false)
+        now += AutoStartGate.USB_ABSENT_MILLIS - 1L
+        assertEquals(ignored(Reason.MANUAL_STOP), gate.onUsbIphone(true, false))
+        assertTrue(gate.blocked().blockedUsb)
+    }
+
+    @Test fun previewBtEdgeDoesNotConsumeBudgetOrLastLaunchTimestamp() {
+        val gate = gate()
+        assertEquals(Decision.Launch(Mode.WIRELESS), gate.previewBtEdge(true, false, false, true))
+        assertTrue(gate.blocked().launches.isEmpty())
+        assertEquals(AutoStartState.NEVER, gate.blocked().lastLaunchAt)
+        // Actual launch still succeeds immediately after preview.
+        assertEquals(Decision.Launch(Mode.WIRELESS), gate.onBtEdge(true, false, false, true))
+        assertEquals(1, gate.blocked().launches.size)
+    }
+
+    // --- P2: stale last-session phone fallback vs explicit choice ---
+
+    @Test fun unbondedLastSessionFallsBackToRemainingBondedCandidates() {
+        val targets = AutoStartTargets.select(
+            chosen = null,
+            lastSession = "AA:BB:CC:DD:EE:01",
+            bondedCandidates = listOf("AA:BB:CC:DD:EE:02", "AA:BB:CC:DD:EE:03"),
+            bondedAddresses = setOf("AA:BB:CC:DD:EE:02", "AA:BB:CC:DD:EE:03"),
+        )
+        assertEquals(setOf("AA:BB:CC:DD:EE:02", "AA:BB:CC:DD:EE:03"), targets)
+    }
+
+    @Test fun unreadableBondedListDoesNotDiscardLastSessionPhone() {
+        val targets = AutoStartTargets.select(
+            chosen = null,
+            lastSession = "AA:BB:CC:DD:EE:01",
+            bondedCandidates = listOf("AA:BB:CC:DD:EE:02"),
+            bondedAddresses = null,
+        )
+        assertEquals(setOf("AA:BB:CC:DD:EE:01"), targets)
+    }
+
+    @Test fun stillBondedLastSessionRemainsPreferredOverOtherCandidates() {
+        val targets = AutoStartTargets.select(
+            chosen = null,
+            lastSession = "aa:bb:cc:dd:ee:01",
+            bondedCandidates = listOf("AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:02"),
+            bondedAddresses = setOf("AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:02"),
+        )
+        assertEquals(setOf("AA:BB:CC:DD:EE:01"), targets)
+    }
+
+    @Test fun explicitChosenPhoneNeverFallsBackToOtherCandidates() {
+        val targets = AutoStartTargets.select(
+            chosen = "AA:BB:CC:DD:EE:99",
+            lastSession = "AA:BB:CC:DD:EE:01",
+            bondedCandidates = listOf("AA:BB:CC:DD:EE:02"),
+            bondedAddresses = setOf("AA:BB:CC:DD:EE:02"),
+        )
+        assertEquals(setOf("AA:BB:CC:DD:EE:99"), targets)
+    }
 }

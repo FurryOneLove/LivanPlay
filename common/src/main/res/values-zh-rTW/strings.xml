@@ -62,10 +62,10 @@
     <string name="status_attaching_ncm">正在連線 NCM/AirPlay 網路</string>
     <string name="status_failed">失敗：%1$s</string>
     <string name="msg_car_hotspot_off">車機熱點「%1$s」尚未開啟。請在車機設定中開啟後再連線。</string>
-    <string name="home_public_preview">公開預覽\u0020·\u0020%1$s</string>
+    <string name="home_public_preview">LivanPlay · %1$s</string>
     <string name="choose_iphone_prefix">選擇 iPhone · </string>
     <string name="audio_saved_value">已儲存：%1$d</string>
-    <string name="about_public_preview_prefix">公開預覽\u0020·\u0020%1$s</string>
+    <string name="about_public_preview_prefix">LivanPlay · %1$s</string>
     <string name="msg_car_hotspot_connect">LivanPlay 透過車機熱點「%1$s」連線。請在車機設定中開啟熱點後再連線。</string>
     <string name="edit_saved_hotspot_prefix">編輯已儲存的熱點 · </string>
     <string name="status_ready_for_prefix">已準備連線：</string>
@@ -175,6 +175,10 @@
     <string name="exit_application">結束 App</string>
     <string name="finish_setup_save_your_hotspot_details_to_use_this_mode">完成設定 · 儲存熱點資訊以使用此模式。</string>
     <string name="frame_rate">影格率</string>
+    <string name="settings_frame_rate_usb">USB 影格率</string>
+    <string name="settings_frame_rate_usb_hint">將於下次連線時生效。</string>
+    <string name="settings_frame_rate_wifi">Wi-Fi 影格率</string>
+    <string name="settings_frame_rate_wifi_hint">30 fps 可能有助於降低 iPhone 發熱與耗電。將於下次連線時生效。</string>
     <string name="full_screen">全螢幕顯示</string>
     <string name="adapt_pip_resolution">畫中畫與分割畫面自適應</string>
     <string name="adapt_pip_resolution_description">切換至桌面畫中畫或分割畫面浮動小視窗時，自動斷開重連以適應視窗解析度，消除上下左右黑邊。保持關閉可實現 0 毫秒 GPU 秒級自適應且不重連。</string>
@@ -489,6 +493,7 @@
     <string name="settings_interface_size">介面大小</string>
     <string name="settings_interface_size_auto">自動</string>
     <string name="settings_interface_size_hint">LivanPlay 自身畫面中文字與控制項的大小。自動模式會在大尺寸低密度螢幕上放大它們。不影響 CarPlay。</string>
+    <string name="update_available">LivanPlay %1$s 可用</string>
     <string name="update_check">檢查更新</string>
     <string name="update_checking">正在檢查…</string>
     <string name="update_up_to_date">已是最新版本</string>

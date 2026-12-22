@@ -63,10 +63,10 @@
     <string name="status_attaching_ncm">Підключення мережі NCM/AirPlay</string>
     <string name="status_failed">Помилка: %1$s</string>
     <string name="msg_car_hotspot_off">Точку доступу автомобіля «%1$s» вимкнено. Увімкніть її в налаштуваннях автомобіля перед підключенням.</string>
-    <string name="home_public_preview">ПУБЛІЧНЕ ПРЕВ’Ю\u0020·\u0020%1$s</string>
+    <string name="home_public_preview">LivanPlay · %1$s</string>
     <string name="choose_iphone_prefix">Вибрати iPhone ·\u0020</string>
     <string name="audio_saved_value">Збережено: %1$d</string>
-    <string name="about_public_preview_prefix">Попередня версія\u0020·\u0020%1$s</string>
+    <string name="about_public_preview_prefix">LivanPlay · %1$s</string>
     <string name="msg_car_hotspot_connect">LivanPlay підключається через точку доступу автомобіля «%1$s». Увімкніть її в налаштуваннях автомобіля, а потім підключіться.</string>
     <string name="edit_saved_hotspot_prefix">Змінити збережену точку доступу ·\u0020</string>
     <string name="status_ready_for_prefix">Готово до підключення:\u0020</string>
@@ -179,6 +179,10 @@
     <string name="exit_application">ВИЙТИ ІЗ ЗАСТОСУНКУ</string>
     <string name="finish_setup_save_your_hotspot_details_to_use_this_mode">Завершіть налаштування · Збережіть дані точки доступу, щоб користуватися цим режимом.</string>
     <string name="frame_rate">Частота кадрів</string>
+    <string name="settings_frame_rate_usb">Частота кадрів по USB</string>
+    <string name="settings_frame_rate_usb_hint">Застосується під час наступного підключення.</string>
+    <string name="settings_frame_rate_wifi">Частота кадрів по Wi-Fi</string>
+    <string name="settings_frame_rate_wifi_hint">30 кадрів/с може зменшити нагрів і витрату акумулятора iPhone. Застосується під час наступного підключення.</string>
     <string name="full_screen">На весь екран</string>
     <string name="adapt_pip_resolution">Адаптація роздільної здатності в багатовіконному режимі</string>
     <string name="adapt_pip_resolution_description">Перепідключає CarPlay для адаптації роздільної здатності до пропорцій вікна або PiP. Залиште вимкненим для миттєвого апаратного масштабування GPU.</string>
@@ -466,6 +470,7 @@
     <string name="settings_interface_size">Розмір інтерфейсу</string>
     <string name="settings_interface_size_auto">Автоматично</string>
     <string name="settings_interface_size_hint">Розмір тексту й елементів керування на екранах LivanPlay. В автоматичному режимі вони збільшуються на великих екранах із низькою щільністю. CarPlay не змінюється.</string>
+    <string name="update_available">Доступне оновлення LivanPlay %1$s</string>
     <string name="update_check">Перевірити оновлення</string>
     <string name="update_checking">Перевірка…</string>
     <string name="update_up_to_date">У вас вже найновіша версія</string>

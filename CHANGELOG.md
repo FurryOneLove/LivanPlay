@@ -1,3 +1,11 @@
+# LivanPlay 0.3.0
+
+- Check stable GitHub releases automatically and from About. Verify the download before opening the Android installer.
+- Save separate USB and wireless frame rates and negotiate them again on transport changes.
+- Fix initial Bluetooth waiting, stale auto-start requests, manual stop timers, unpaired phone selection and camera return handling.
+
+[Release notes in Russian](docs/livan/RELEASE-0.3.0.md)
+
 # DiPlay 0.2.15 — 2026-10-08
 
 - Lower the minimum to Android 7.1/API 25 with compatibility fallbacks; Android 7.1–8.1 vehicle validation remains pending (#407).
