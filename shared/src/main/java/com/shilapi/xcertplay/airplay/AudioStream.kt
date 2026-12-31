@@ -17,6 +17,11 @@ data class AudioFormat(
     val channels: Int,
     val payloadType: Int,
     val audioType: String = "media",
+    /**
+     * The rate of the stream's RTP timestamps. Opus is always decoded at 48 kHz, but audioFormat
+     * 0x10000000 and 0x20000000 count at 16 and 24 kHz (see [MicrophoneConfig.opusClockRate]).
+     */
+    val rtpClockRate: Int = sampleRate,
 )
 
 /**
@@ -85,6 +90,8 @@ class AudioStream(
     }
 
     private fun runData(socket: DatagramSocket, listener: Listener) {
+        // When the head unit opens its 360° camera, default-priority audio threads wait behind it (#737).
+        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) }
         val stats = StreamReceiveStats("audio type=$streamType", onDiagnostic)
         val buffer = ByteArray(DATAGRAM_BYTES)
         try {
@@ -130,6 +137,7 @@ class AudioStream(
                 val nonce = ByteArray(12).also { shortNonce.copyInto(it, 4) }
                 val sample = readU32Be(wire, 4)
 
+                val openStart = System.nanoTime()
                 val payload = try {
                     AirPlayCrypto.chachaOpen(key, nonce, sealed, aad)
                 } catch (error: Exception) {
@@ -146,8 +154,13 @@ class AudioStream(
                     stats.processed()
                     continue
                 }
+                stats.decrypted(System.nanoTime() - openStart, sealed.size)
                 val rtp = wire.copyOf(RTP_HEADER_LEN) + payload
                 val decryptedNumber = decryptedPackets.incrementAndGet()
+                if (decryptedNumber == 1) {
+                    // Each thread has its own cipher, so only here is it known which one the times above measure (#1177).
+                    onDiagnostic("Audio: decryption type=$streamType chacha=${AirPlayCrypto.chachaImplementation}")
+                }
                 if (decryptedNumber <= FIRST_PACKET_LOG_COUNT) {
                     android.util.Log.i(
                         TAG,
@@ -221,7 +234,10 @@ object AudioStreamCodec {
         val isOpus = (bits and OPUS_MONO) != 0L
         val pcm = PCM_FORMAT[bits]
         return when {
-            isOpus -> AudioFormat(AudioCodecKind.OPUS, 48_000, 1, payloadType, audioType)
+            isOpus -> AudioFormat(
+                AudioCodecKind.OPUS, 48_000, 1, payloadType, audioType,
+                rtpClockRate = MicrophoneConfig.opusClockRate(bits),
+            )
             isAacLc -> AudioFormat(
                 AudioCodecKind.AAC_LC,
                 if ((bits and AAC_LC_48K_STEREO) != 0L) 48_000 else 44_100,

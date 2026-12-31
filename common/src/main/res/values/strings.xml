@@ -563,4 +563,9 @@
     <string name="ihu_root_manager_text">Allow LivanPlay root access in your root manager’s superuser list.</string>
     <string name="ihu_root_missing_title">Root not found</string>
     <string name="ihu_root_missing_text">Wired CarPlay works without root. Wireless CarPlay needs root to read the car hotspot. To set up the rest without root, run these commands once over adb:</string>
+    <string name="settings_car_data">Car data for the iPhone (experimental)</string>
+    <string name="settings_car_speed">Send speed and gear</string>
+    <string name="settings_car_speed_description">The iPhone gets the car\'s wheel speed and gear, so Apple Maps may keep your position moving in tunnels and car parks. The head unit\'s location is not sent. Takes effect at the next connection.</string>
+    <string name="settings_car_range">Send remaining range</string>
+    <string name="settings_car_range_description">The iPhone gets the remaining range that the car calculates and a warning below 50 km. Turn this off if CarPlay stops connecting. Takes effect at the next connection.</string>
 </resources>

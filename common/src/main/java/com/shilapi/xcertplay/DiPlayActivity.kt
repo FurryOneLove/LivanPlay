@@ -90,6 +90,7 @@ internal enum class SettingsSection {
     DISPLAY_AND_PERFORMANCE,
     EXPERIMENTAL_DISPLAY,
     ADVANCED_MEDIA,
+    CAR_DATA,
     CAR_BUTTON,
     AUDIO_ROUTING,
     PERMISSIONS_AND_HELP,
@@ -118,6 +119,7 @@ internal object SettingsInformationArchitecture {
         SettingsCategory.ADVANCED to setOf(
             SettingsSection.EXPERIMENTAL_DISPLAY,
             SettingsSection.ADVANCED_MEDIA,
+            SettingsSection.CAR_DATA,
         ),
     )
 }
@@ -1805,13 +1807,26 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 reconnectIfRunning()
             }
         }
+        if (VehiclePlatform.isEcarxIhu) filteredSection(content, SettingsSection.CAR_DATA,
+            getString(R.string.settings_car_data), R.drawable.ic_dp_car) { card ->
+            toggle(card, getString(R.string.settings_car_speed), getString(R.string.settings_car_speed_description),
+                AirPlayPersistence.loadCarSpeedToIphone(this)) {
+                AirPlayPersistence.saveCarSpeedToIphone(this, it)
+                markReconnectNeeded()
+            }
+            toggle(card, getString(R.string.settings_car_range), getString(R.string.settings_car_range_description),
+                AirPlayPersistence.loadCarRangeToIphone(this)) {
+                AirPlayPersistence.saveCarRangeToIphone(this, it)
+                markReconnectNeeded()
+            }
+        }
         filteredSection(content, SettingsSection.CAR_BUTTON,
             getString(R.string.car_button_in_carplay), R.drawable.ic_dp_car) { card -> carButtonCard = card; carButtonControls(card) }
         filteredSection(content, SettingsSection.AUDIO_ROUTING,
             getString(R.string.audio_routing), R.drawable.ic_dp_audio) { card ->
             mediaChannelControl(card)
             navigationChannelControl(card)
-            val bufferPresets = com.shilapi.xcertplay.media.MediaAudioBuffer.presets
+            val bufferPresets = com.shilapi.xcertplay.media.MediaAudioBuffer.wirelessPresets
             choice(card, getString(R.string.music_buffer), listOf(getString(R.string.s_300_ms_default), getString(R.string.s_500_ms), getString(R.string.s_1000_ms_most_stable)),
                 bufferPresets.indexOf(AirPlayPersistence.loadMediaBufferMillis(this)).coerceAtLeast(0)) {
                 AirPlayPersistence.saveMediaBufferMillis(this, bufferPresets[it])

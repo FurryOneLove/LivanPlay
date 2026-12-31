@@ -493,4 +493,9 @@
     <string name="ihu_root_manager_text">Permite a LivanPlay el acceso root en la lista de superusuarios de tu gestor de root.</string>
     <string name="ihu_root_missing_title">Root no encontrado</string>
     <string name="ihu_root_missing_text">CarPlay por cable funciona sin root. CarPlay inalámbrico necesita root para leer el punto de acceso del coche. El resto se configura sin root una vez con estos comandos por adb:</string>
+    <string name="settings_car_data">Datos del coche para el iPhone (experimental)</string>
+    <string name="settings_car_speed">Enviar velocidad y marcha</string>
+    <string name="settings_car_speed_description">El iPhone recibe la velocidad de las ruedas y la marcha del coche, para que Mapas de Apple pueda seguir moviendo tu posición en túneles y aparcamientos. No se envía la ubicación de la unidad principal. Se aplica en la próxima conexión.</string>
+    <string name="settings_car_range">Enviar autonomía restante</string>
+    <string name="settings_car_range_description">El iPhone recibe la autonomía que calcula el coche y un aviso por debajo de 50 km. Desactívalo si CarPlay deja de conectarse. Se aplica en la próxima conexión.</string>
 </resources>

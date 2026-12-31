@@ -528,4 +528,9 @@
     <string name="ihu_root_manager_text">請在 root 管理器的超級使用者清單中允許 LivanPlay 使用 root。</string>
     <string name="ihu_root_missing_title">未找到 root</string>
     <string name="ihu_root_missing_text">有線 CarPlay 無需 root 即可使用。無線 CarPlay 需要 root 才能讀取車機熱點。其餘設定可在無 root 的情況下透過 adb 一次性執行以下指令完成：</string>
+    <string name="settings_car_data">向 iPhone 提供車輛資料（實驗性）</string>
+    <string name="settings_car_speed">傳送車速與檔位</string>
+    <string name="settings_car_speed_description">iPhone 會收到車輪速度與檔位，讓 Apple 地圖可以在隧道和停車場中繼續更新您的位置。不會傳送車機的位置。下次連線時生效。</string>
+    <string name="settings_car_range">傳送剩餘續航</string>
+    <string name="settings_car_range_description">iPhone 會收到車輛計算的剩餘續航里程，低於 50 公里時會發出警告。如果 CarPlay 無法連線，請關閉此選項。下次連線時生效。</string>
 </resources>
