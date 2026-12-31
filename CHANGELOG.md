@@ -1,3 +1,12 @@
+# LivanPlay 0.4.0
+
+- Port receiver fixes from DiPlay 0.2.23: wired start recovery, USB configuration selection and NCM resync, audio and microphone stability, control-message memory limits, and touch moves that no longer queue behind a slow connection.
+- Keep a wired pairing record for each iPhone, so two phones no longer replace each other's trust.
+- Try the other address family (IPv4 or IPv6) on the car hotspot after an iPhone does not connect, and remember the one that works.
+- Add two experimental settings for IHU601/602, off by default: send the car's wheel speed and gear, and its remaining range, to the iPhone. No location is sent.
+
+[Release notes in Russian](docs/livan/RELEASE-0.4.0.md)
+
 # LivanPlay 0.3.0
 
 - Check stable GitHub releases automatically and from About. Verify the download before opening the Android installer.

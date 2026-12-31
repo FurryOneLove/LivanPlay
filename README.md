@@ -2,7 +2,7 @@
 
 **CarPlay for ECARX IHU601/IHU602 head units (Livan, Android 9).** An independent receiver app, package `ru.who.livanplay`.
 
-LivanPlay is a fork of [DiPlay](https://github.com/shihabal3amri/DiPlay) 0.2.15. It is a modified version of DiPlay and stays under GPL-3.0. Everything DiPlay did for BYD cars (HUD, instrument-cluster outputs, vehicle data over ADB, DiLink setup) has been removed.
+LivanPlay is a fork of [DiPlay](https://github.com/shihabal3amri/DiPlay) 0.2.15 with receiver fixes from 0.2.23. It is a modified version of DiPlay and stays under GPL-3.0. Everything DiPlay did for BYD cars (HUD, instrument-cluster outputs, vehicle data over ADB, DiLink setup) has been removed.
 
 Install it on the **head unit**, not the iPhone. No jailbreak, dongle, Mac, account or authentication server is needed.
 
@@ -34,6 +34,7 @@ This is not an Apple-certified accessory. Compatibility with every iPhone and iO
 - **Installer.** After an update the package has no installer again. Fallback: `adb shell su 2000 -c 'pm set-installer ru.who.livanplay com.android.shell'` (it always prints `Success`; check with `pm list packages -i`).
 - **CarPlay auto-connect.** LivanPlay starts with the head unit and watches passively for the paired iPhone. With **CarPlay auto-connect** on (the default), CarPlay starts by itself when the iPhone is on the cable or connects over Bluetooth; the cable wins. Swiping LivanPlay away in Recents is the emergency stop: CarPlay stops and does not relaunch until the iPhone is unplugged or its Bluetooth reconnects. After three automatic launches in 15 minutes that never reach a live session, auto-start pauses. The watcher never switches the hotspot on; only a real wireless attempt does.
 - **Wireless.** Turn Bluetooth on, pair the iPhone with the head unit, switch the head unit's Wi-Fi hotspot on, and save the hotspot's exact name and password in **Settings → Connection setup**. Android 9 does not let an app read them, so a typo fails silently.
+- **Car data for the iPhone (experimental).** **Settings → Advanced** on IHU601/602 can send the car's wheel speed with gear, and its remaining range, to the iPhone. Both are off by default, not yet tested in a car, and take effect at the next connection. No location is sent.
 - **Route guidance.** LivanPlay publishes CarPlay's next maneuver, distances, remaining time and road as a generic broadcast, `ru.who.livanplay.ROUTE_GUIDANCE`, that any app can receive at runtime; apps such as LivanDim adapt to it. Nothing is sent while CarPlay has no route, and nothing is addressed to a particular app. See [the contract](docs/ROUTE_GUIDANCE_BROADCAST.md).
 
 ## Build
