@@ -99,7 +99,8 @@ import com.shilapi.xcertplay.airplay.AirPlaySessionListener
 import com.shilapi.xcertplay.airplay.CarPlayMediaEngine
 import com.shilapi.xcertplay.airplay.SafeAreaRect
 import com.shilapi.xcertplay.host.R
-import com.shilapi.xcertplay.location.AndroidCarPlayLocationProvider
+import com.shilapi.xcertplay.car.EcarxCarData
+import com.shilapi.xcertplay.transport.VehicleSpeedLocationProvider
 import com.shilapi.xcertplay.media.AndroidMediaSink
 import com.shilapi.xcertplay.media.CarPlayTouchMapper
 import com.shilapi.xcertplay.media.CarPlayVideoLayout
@@ -209,7 +210,11 @@ class CarPlayHostActivity : ComponentActivity() {
             firmwareVersion = "0.1.0",
             hardwareVersion = "1.0",
             carPlayUsbInterfaceNumber = 3,
-            locationInformationEnabled = locationReportingEnabled,
+            // Only wheel speed travels in the location component; the position itself is never sent.
+            locationInformationEnabled = carSpeedToIphone,
+            vehicleSpeedEnabled = carSpeedToIphone,
+            vehicleStatusEnabled = VehiclePlatform.isEcarxIhu && AirPlayPersistence.loadCarRangeToIphone(this),
+            vehicleEngine = com.shilapi.xcertplay.transport.VehicleEngine.GASOLINE,
         ),
         label = AirPlayPersistence.DEFAULT_MODEL,
         hostName = "diplay-" + DiPlayBootstrap.deviceId(airPlayIdentity).replace(":", "").lowercase(),
@@ -225,7 +230,7 @@ class CarPlayHostActivity : ComponentActivity() {
         manualHotspotSecurity = manualHotspotSecurity,
         existingWifiSsid = existingWifiSsid,
         existingWifiPassphrase = existingWifiPassphrase,
-        locationReportingEnabled = locationReportingEnabled,
+        locationReportingEnabled = carSpeedToIphone,
         ensureCarHotspot = VehiclePlatform.isEcarxIhu,
         ncmPacketFilterAfterStartSession = ncmFilter != null,
         ncmPacketFilterValue = ncmFilter ?: NcmPacketFilterSetting.ALL,
@@ -388,8 +393,9 @@ class CarPlayHostActivity : ComponentActivity() {
     private var hideTopBar = true
     private var hideBottomBar = true
     private var safeAreaDrawOutside = true
-    /** Location is no longer sent to the iPhone. */
-    private val locationReportingEnabled = false
+    /** The car's wheel speed goes to the iPhone. The head unit's location is no longer sent. */
+    private val carSpeedToIphone: Boolean
+        get() = VehiclePlatform.isEcarxIhu && AirPlayPersistence.loadCarSpeedToIphone(this)
     private var locationPermissionAvailable = false
     private var microphoneAvailable = false
     private var microphonePermissionResolved = false
@@ -3758,6 +3764,7 @@ class CarPlayHostActivity : ComponentActivity() {
                 onScreenStreamStateChanged(controllerGeneration, type, active)
             },
             mediaBufferMillis = AirPlayPersistence.loadMediaBufferMillis(this),
+            callBufferMillis = com.shilapi.xcertplay.media.MediaAudioBuffer.callMillis(wireless = wirelessEnabled),
             onAudioDiagnostic = { message ->
                 if (message.startsWith("Microphone: ")) {
                     AsyncDiagnosticLog.append(diagnosticLog, message)
@@ -4010,7 +4017,17 @@ class CarPlayHostActivity : ComponentActivity() {
         val declaredMaxFps = AirPlayDisplaySettings.sanitizeFps(airPlayConfig.main.fps)
         val transportLabel = if (config.transport == CarPlayTransport.WIRELESS) "wireless" else "wired"
         val locationProvider: Iap2LocationProvider? =
-            if (config.locationReportingEnabled) AndroidCarPlayLocationProvider(this) else null
+            if (config.locationReportingEnabled) {
+                VehicleSpeedLocationProvider(EcarxCarData.NoPosition, EcarxCarData.get(this), log = ::appendLog)
+            } else {
+                null
+            }
+        val vehicleStatusProvider = if (config.identification.vehicleStatusEnabled) {
+            EcarxCarData.get(this).also { it.startRange() }
+        } else {
+            if (VehiclePlatform.isEcarxIhu) EcarxCarData.stopRangeIfRunning()
+            null
+        }
         appendLog(
             "Starting CarPlay controller transport=$transportLabel at ${size.width}x${size.height} -> " +
                 "${airPlayConfig.main.widthPixels}x${airPlayConfig.main.heightPixels} " +
@@ -4057,10 +4074,12 @@ class CarPlayHostActivity : ComponentActivity() {
             listener = createSessionListener(controllerGeneration),
             media = media,
             reportStatus = createStatusReporter(controllerGeneration),
-            loadPairRecord = { AirPlayPersistence.loadLockdownRecord(this) },
+            loadPairRecord = { devicePublicKey -> AirPlayPersistence.loadLockdownRecord(this, devicePublicKey) },
+            loadNewestPairRecord = { AirPlayPersistence.loadNewestLockdownRecord(this) },
             savePairRecord = { record -> AirPlayPersistence.saveLockdownRecord(this, record) },
-            clearPairRecord = { AirPlayPersistence.clearLockdownRecord(this) },
+            clearPairRecord = { devicePublicKey -> AirPlayPersistence.clearLockdownRecord(this, devicePublicKey) },
             locationProvider = locationProvider,
+            vehicleStatusProvider = vehicleStatusProvider,
             channelProbe = if (VehiclePlatform.isEcarxIhu) {
                 { iface -> readApStatus(iface)?.frequencyMhz }
             } else {

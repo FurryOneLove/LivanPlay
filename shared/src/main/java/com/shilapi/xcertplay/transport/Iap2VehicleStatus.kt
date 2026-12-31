@@ -6,6 +6,9 @@ import com.shilapi.xcertplay.iap2.wire.Iap2Frame
 import kotlin.math.min
 import kotlin.math.roundToLong
 
+/** The iAP2 EngineType values this app declares. */
+enum class VehicleEngine(internal val wireValue: Int) { GASOLINE(0), ELECTRIC(2) }
+
 /** One reading of an electric vehicle's range and charge, as CarPlay's VehicleStatusUpdate carries it. */
 data class VehicleStatusSnapshot(
     val rangeKm: Int,
@@ -15,6 +18,8 @@ data class VehicleStatusSnapshot(
     val maxChargeWh: Long?,
     val maxRangeKm: Int,
     val charging: Boolean = false,
+    /** [VehicleEngine.GASOLINE] sends the range and its warning only. */
+    val engine: VehicleEngine = VehicleEngine.ELECTRIC,
 )
 
 /** Supplies the vehicle's status for CarPlay; null while no reading is available. */
@@ -49,14 +54,12 @@ object Iap2VehicleStatus {
     const val STOP_VEHICLE_STATUS_UPDATES = 0xA102
     const val UPDATE_INTERVAL_MILLIS = 30_000L
 
-    private const val ENGINE_TYPE_ELECTRIC = 2
-
     /** IdentificationInformation params 20 (VehicleInformation) and 21 (VehicleStatus). */
     fun Iap2BodyBuilder.electricVehicleComponents(name: String, connectors: EvChargingConnectors) {
         group(20) {
             u16(0, 3) // Identifier
             string(1, name) // Name
-            u8(2, ENGINE_TYPE_ELECTRIC) // EngineType
+            u8(2, VehicleEngine.ELECTRIC.wireValue) // EngineType
             string(6, name) // DisplayName
             string(8, name) // MapsDisplayName
             for (connector in connectors.wireValues) u8(11, connector) // SupportedChargingConnectors
@@ -73,9 +76,26 @@ object Iap2VehicleStatus {
         }
     }
 
+    /** The same two components for a car with a fuel tank, which reports nothing but its range. */
+    fun Iap2BodyBuilder.fuelVehicleComponents(name: String) {
+        group(20) {
+            u16(0, 3) // Identifier
+            string(1, name) // Name
+            u8(2, VehicleEngine.GASOLINE.wireValue) // EngineType
+            string(6, name) // DisplayName
+        }
+        group(21) {
+            u16(0, 4) // Identifier
+            string(1, name) // Name
+            void(3) // Range
+            void(6) // RangeWarning
+        }
+    }
+
     fun update(status: VehicleStatusSnapshot): Iap2Frame = Iap2Messages.buildRaw(VEHICLE_STATUS_UPDATE) {
         u16(3, status.rangeKm.coerceIn(0, 0xffff)) // Range, km
         bool(6, status.rangeWarning) // RangeWarning
+        if (status.engine == VehicleEngine.GASOLINE) return@buildRaw
         u16(11, status.rangeKm.coerceIn(0, 0xffff)) // RangeElectric, km
         bool(15, status.rangeWarning) // RangeWarningElectric
         // Unknown energy is omitted, never represented as an empty battery or a zero capacity.
@@ -125,7 +145,8 @@ internal class Iap2VehicleStatusReporter(
         val status = provider?.snapshot() ?: return
         send(Iap2VehicleStatus.update(status))
         lastSentNanos = nanoTime()
-        onProgress("iap2 tx=0xa101 vehicle-status range=${status.rangeKm}km battery=${status.batteryPercent}% " +
+        onProgress("iap2 tx=0xa101 vehicle-status range=${status.rangeKm}km " +
+            (if (status.engine == VehicleEngine.ELECTRIC) "battery=${status.batteryPercent}% " else "") +
             "warning=${status.rangeWarning}")
     }
 }

@@ -493,4 +493,9 @@
     <string name="ihu_root_manager_text">اسمح لـ LivanPlay بصلاحية root في قائمة المستخدمين المتميزين في مدير root لديك.</string>
     <string name="ihu_root_missing_title">لم يتم العثور على root</string>
     <string name="ihu_root_missing_text">يعمل CarPlay السلكي بدون root. يحتاج CarPlay اللاسلكي إلى root لقراءة نقطة اتصال السيارة. يمكن إعداد الباقي بدون root مرة واحدة بهذه الأوامر عبر adb:</string>
+    <string name="settings_car_data">بيانات السيارة لجهاز iPhone (تجريبي)</string>
+    <string name="settings_car_speed">إرسال السرعة وناقل الحركة</string>
+    <string name="settings_car_speed_description">يتلقى iPhone سرعة عجلات السيارة ووضع ناقل الحركة، لتتمكن خرائط Apple من متابعة موقعك في الأنفاق ومواقف السيارات. لا يُرسل موقع وحدة السيارة. يسري عند الاتصال التالي.</string>
+    <string name="settings_car_range">إرسال المدى المتبقي</string>
+    <string name="settings_car_range_description">يتلقى iPhone المدى المتبقي الذي تحسبه السيارة وتحذيرًا عندما يقل عن 50 كم. أوقفه إذا توقف CarPlay عن الاتصال. يسري عند الاتصال التالي.</string>
 </resources>

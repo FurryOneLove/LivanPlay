@@ -518,4 +518,9 @@
     <string name="ihu_root_manager_text">Разрешите LivanPlay доступ root в списке суперпользователей вашего менеджера root.</string>
     <string name="ihu_root_missing_title">Root не найден</string>
     <string name="ihu_root_missing_text">CarPlay по кабелю работает без root. Беспроводному CarPlay нужен root, чтобы прочитать точку доступа автомобиля. Остальное можно настроить без root один раз командами через adb:</string>
+    <string name="settings_car_data">Данные автомобиля для iPhone (экспериментально)</string>
+    <string name="settings_car_speed">Передавать скорость и передачу</string>
+    <string name="settings_car_speed_description">iPhone получает скорость колёс и включённую передачу, чтобы Apple Карты могли вести вашу позицию в тоннелях и на парковках. Местоположение головного устройства не передаётся. Действует со следующего подключения.</string>
+    <string name="settings_car_range">Передавать запас хода</string>
+    <string name="settings_car_range_description">iPhone получает запас хода, рассчитанный автомобилем, и предупреждение, когда осталось меньше 50 км. Выключите, если CarPlay перестал подключаться. Действует со следующего подключения.</string>
 </resources>

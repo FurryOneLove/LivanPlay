@@ -118,6 +118,11 @@ class CarPlayControllerUsbServiceTest {
             if (receiver != null) receivers[receiver] = filter
             return super.registerReceiver(receiver, filter)
         }
+        // The USB permission receiver asks for a sender permission before Android 13.
+        override fun registerReceiver(receiver: BroadcastReceiver?, filter: IntentFilter, broadcastPermission: String?, scheduler: android.os.Handler?): Intent? {
+            if (receiver != null) receivers[receiver] = filter
+            return super.registerReceiver(receiver, filter, broadcastPermission, scheduler)
+        }
         override fun unregisterReceiver(receiver: BroadcastReceiver) {
             if (receivers.remove(receiver) != null) unregistered++
             super.unregisterReceiver(receiver)

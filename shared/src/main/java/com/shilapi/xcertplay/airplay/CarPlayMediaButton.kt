@@ -16,6 +16,13 @@ object CarPlayMediaButton {
     const val NEXT = 4
     const val PREVIOUS = 5
 
+    /**
+     * Fast Forward and Rewind, held while the iPhone seeks. The media HID device declares them only when
+     * [AirPlayConfig.mediaSeekKeys] is on (indices 7 and 8 of [AirPlayHid]'s media report).
+     */
+    const val FAST_FORWARD = 7
+    const val REWIND = 8
+
     /** Whether [keyCode] is a voice key that opens Siri. */
     fun opensSiri(keyCode: Int): Boolean = keyCode == KeyEvent.KEYCODE_VOICE_ASSIST
 

@@ -34,16 +34,42 @@ internal class VideoReferenceChain {
 
 /** Limit latency and memory without ever dropping a reference frame silently. */
 internal class VideoDecodeQueue(
-    // Wi-Fi delivers frames in bursts after a radio gap; the decoder's 250 ms age check bounds latency.
+    // Recovery observes sustained backlog; short delayed bursts keep their reference chain.
     private val maxFrames: Int = 60,
     private val maxBytes: Int = 8 * 1024 * 1024,
 ) {
     private val jobs = LinkedBlockingQueue<VideoJob>()
 
+    data class Backlog(val pendingFrames: Int, val newestPendingReceivedNs: Long?)
+
+    /** Called by the sole consumer after taking its current frame. Control jobs end this chain. */
+    @Synchronized fun backlogAfterCurrent(): Backlog {
+        var frames = 0
+        var newest: Long? = null
+        for (job in jobs) {
+            if (job !is VideoJob.Frame) break
+            frames++
+            newest = newest?.let { maxOf(it, job.receivedNs) } ?: job.receivedNs
+        }
+        return Backlog(frames, newest)
+    }
+
     @Synchronized fun offer(job: VideoJob) {
         if (job is VideoJob.Frame) {
-            val frames = jobs.filterIsInstance<VideoJob.Frame>()
-            if (frames.size >= maxFrames || frames.sumOf { it.nalus.size.toLong() } + job.nalus.size > maxBytes) {
+            var frames = 0
+            var bytes = job.nalus.size.toLong()
+            var overflow = maxFrames <= 0 || bytes > maxBytes
+            if (!overflow) for (pending in jobs) {
+                if (pending is VideoJob.Frame) {
+                    frames++
+                    bytes += pending.nalus.size.toLong()
+                    if (frames >= maxFrames || bytes > maxBytes) {
+                        overflow = true
+                        break
+                    }
+                }
+            }
+            if (overflow) {
                 discardFrames()
                 jobs.offer(VideoJob.Resync)
             }
@@ -51,6 +77,17 @@ internal class VideoDecodeQueue(
             if (job.nalus.size > maxBytes) return
         }
         jobs.offer(job)
+    }
+
+    /** Drop only the invalidated chain; the next config/surface owns later frames. */
+    @Synchronized fun discardCurrentChain() {
+        val iterator = jobs.iterator()
+        while (iterator.hasNext()) {
+            when (iterator.next()) {
+                is VideoJob.Frame, VideoJob.Resync -> iterator.remove()
+                else -> return
+            }
+        }
     }
 
     @Synchronized fun discardFrames() {
@@ -63,8 +100,8 @@ internal class VideoDecodeQueue(
     @Synchronized fun drain(): List<VideoJob> = ArrayList<VideoJob>().also { jobs.drainTo(it) }
 }
 
-/** Drain output while waiting for input: full output buffers can otherwise starve input forever. */
-internal object VideoInputPump {
+/** Drain output while waiting for input: full output buffers can otherwise starve input forever. Video and audio decoders share it. */
+internal object DecoderInputPump {
     fun acquire(
         running: () -> Boolean,
         drain: () -> Unit,
